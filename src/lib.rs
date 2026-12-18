@@ -6,3 +6,4 @@ pub mod util;
 
 pub mod batch;
 pub mod input;
+pub mod logging;

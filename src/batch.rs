@@ -1,4 +1,4 @@
-use crate::{bottles::install::PreparedInstall, config::Config};
+use crate::{bottles::install::PreparedInstall, config::Config, logging};
 use anyhow::{Context, Result, bail};
 use std::{
     fs,
@@ -47,6 +47,15 @@ fn invoke(
         .arg(workspace)
         .arg(input)
         .env("RUSTYBOTTLES_RESERVATIONS", reservations)
+        // Workers write to files, but their logs are replayed on the parent's stderr.
+        .env(
+            "RUST_LOG_STYLE",
+            if logging::color_enabled() {
+                "always"
+            } else {
+                "never"
+            },
+        )
         .stdout(Stdio::from(log.try_clone()?))
         .stderr(Stdio::from(log))
         .spawn()?;
@@ -86,6 +95,10 @@ fn wait_for_worker(
 }
 
 pub fn run(inputs: Vec<PathBuf>, config_path: &Path, config: &Config) -> Result<()> {
+    log::info!(
+        "Concurrency: up to {} parallel installs",
+        config.app.parallel_installs
+    );
     fs::create_dir_all(&config.app.workdir)?;
     let reservations = tempfile::tempdir_in(&config.app.workdir)?;
     let timeout = Duration::from_secs(config.app.install_timeout_secs.get());

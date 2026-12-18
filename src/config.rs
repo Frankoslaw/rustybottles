@@ -181,5 +181,5 @@ fn default_timeout() -> std::num::NonZeroU64 {
     std::num::NonZeroU64::new(180).unwrap()
 }
 fn default_parallelism() -> std::num::NonZeroUsize {
-    std::thread::available_parallelism().unwrap_or(std::num::NonZeroUsize::new(1).unwrap())
+    std::num::NonZeroUsize::new(4).unwrap()
 }

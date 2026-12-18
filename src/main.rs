@@ -1,9 +1,9 @@
 use anyhow::{Context, Result, bail};
 use clap::{CommandFactory, Parser, ValueHint};
 use clap_complete::{Shell, generate};
-use rustybottles::batch;
 use rustybottles::config::Config;
-use std::{env, path::PathBuf};
+use rustybottles::{batch, logging};
+use std::{env, num::NonZeroUsize, path::PathBuf};
 
 #[derive(Parser, Debug)]
 #[command(author, version)]
@@ -18,15 +18,16 @@ struct Args {
     #[arg(short, long, value_name = "FILE", value_hint = ValueHint::FilePath)]
     config: Option<PathBuf>,
 
+    /// Maximum concurrent file preparations (overrides app.parallel_installs; default: 4).
+    #[arg(short = 'j', long, visible_alias = "jobs", value_name = "COUNT")]
+    parallel_installs: Option<NonZeroUsize>,
+
     #[arg(long, value_enum, value_name = "SHELL")]
     generate_completion: Option<Shell>,
 }
 
 fn main() -> Result<()> {
-    if env::var("RUST_LOG").is_err() {
-        unsafe { env::set_var("RUST_LOG", "info") }
-    }
-    pretty_env_logger::init();
+    logging::init();
 
     let args = Args::parse();
 
@@ -41,7 +42,10 @@ fn main() -> Result<()> {
     }
 
     let config_path = resolve_config_path(args.config)?;
-    let config = Config::load(&config_path).context("Failed to load configuration file")?;
+    let mut config = Config::load(&config_path).context("Failed to load configuration file")?;
+    if let Some(parallel_installs) = args.parallel_installs {
+        config.app.parallel_installs = parallel_installs;
+    }
 
     if let Some(mode) = args.worker {
         return batch::worker(

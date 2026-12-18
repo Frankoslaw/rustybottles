@@ -19,7 +19,8 @@ rustybottles game1.zip game2.7z
 Options:
 
 ```text
--c, --config <FILE>    Use a configuration file other than rustybottles.toml
+-c, --config <FILE>              Use a configuration file other than rustybottles.toml
+-j, --parallel-installs <COUNT>  Maximum concurrent preparations (alias: --jobs)
 -h, --help             Print help
 -V, --version          Print version
 ```
@@ -103,6 +104,9 @@ rustybottles --config ~/config/rustybottles.toml path/to/game.zip
 ```
 
 Set `RUST_LOG=debug` for more detailed logs. The default log level is `info`.
+Worker logs preserve colors when stderr is a terminal. Set `RUST_LOG_STYLE=always`
+to keep colors when redirecting output, or `RUST_LOG_STYLE=never` to disable them.
+A nonempty `NO_COLOR` also disables colors, including in workers.
 
 ## Nix
 
@@ -144,8 +148,11 @@ Quote globs to let rustybottles expand them: `rustybottles 'downloads/*.zip'`.
 Files matched by multiple arguments are processed once. Each input gets a unique
 workspace, so identical archive filenames cannot collide during extraction.
 
-`app.parallel_installs` limits simultaneous preparation processes (default: available
-CPU count). `app.install_timeout_secs` defaults to 180 seconds; both settings must
+`app.parallel_installs` limits simultaneous preparation processes (default: **4**).
+Use `rustybottles -j 2 'downloads/*.zip'` or `--parallel-installs 2` to override
+that config value for one run; `--jobs` is also accepted. Use `-j 1` for sequential
+preparation. This limits active installs, not total RAM usage; large individual
+archives can still need substantial memory. `app.install_timeout_secs` defaults to 180 seconds; both settings must
 be positive integers. The budget covers active preparation and registration time;
 time waiting for another input or the sequential registration phase is excluded.
 Timed-out workers are terminated and reaped, including native archive operations.

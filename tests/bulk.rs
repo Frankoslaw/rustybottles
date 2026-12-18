@@ -107,3 +107,72 @@ install_path = "drive_c/games"
         assert!(!dir.path().join(format!("{name}.zip")).exists());
     }
 }
+
+#[test]
+fn concurrency_defaults_to_four_and_rejects_zero() {
+    let config: rustybottles::config::Config = toml::from_str("[app]").unwrap();
+    assert_eq!(config.app.parallel_installs.get(), 4);
+    assert!(
+        toml::from_str::<rustybottles::config::Config>("[app]\nparallel_installs = 0").is_err()
+    );
+    let output = Command::new(env!("CARGO_BIN_EXE_rustybottles"))
+        .args(["-j", "0", "game.zip"])
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(2));
+}
+
+#[test]
+fn cli_overrides_config_and_workers_preserve_color_policy() {
+    let dir = tempfile::tempdir().unwrap();
+    let source = dir.path().join("game.zip");
+    let file = fs::File::create(&source).unwrap();
+    let mut zip = zip::ZipWriter::new(file);
+    zip.start_file("game.exe", zip::write::SimpleFileOptions::default())
+        .unwrap();
+    zip.finish().unwrap();
+    let config = dir.path().join("config.toml");
+    fs::write(
+        &config,
+        format!(
+            "[app]\nworkdir = {:?}\nparallel_installs = 3\n[extract]\nextract_recursive = false\n",
+            dir.path().join("work")
+        ),
+    )
+    .unwrap();
+    for (flag, style, no_color, expected, limit) in [
+        ("-j", "always", "", true, "1"),
+        ("--parallel-installs", "never", "", false, "2"),
+        ("--jobs", "auto", "", false, "1"),
+        ("-j", "always", "1", false, "1"),
+    ] {
+        let output = Command::new(env!("CARGO_BIN_EXE_rustybottles"))
+            .arg("--config")
+            .arg(&config)
+            .args([flag, limit])
+            .arg(&source)
+            .env("RUST_LOG_STYLE", style)
+            .env("RUST_LOG", "info")
+            .env("NO_COLOR", no_color)
+            .output()
+            .unwrap();
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert!(output.status.success(), "{stderr}");
+        assert!(
+            stderr.contains(&format!("Concurrency: up to {limit} parallel installs")),
+            "{stderr}"
+        );
+        let stage = stderr
+            .lines()
+            .find(|line| line.contains("[1/3] Copying source"))
+            .unwrap();
+        assert_eq!(
+            stage.contains("\x1b["),
+            expected,
+            "style={style}, NO_COLOR={no_color}: {stderr}"
+        );
+        if !expected {
+            assert!(!stderr.contains("\x1b["), "{stderr}");
+        }
+    }
+}

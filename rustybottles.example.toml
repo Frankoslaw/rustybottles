@@ -2,7 +2,7 @@
 workdir = "~/.rustybottles" 
 cleanup_workdir = true
 install_timeout_secs = 180 # per app, preparation + registration; queue time excluded
-parallel_installs = 4      # maximum simultaneous file preparation workers
+parallel_installs = 4      # maximum simultaneous file preparation workers (default: 4; CLI: -j COUNT)
 delete_original = false
 
 [extract]
