@@ -1,7 +1,8 @@
 [app]
 workdir = "~/.rustybottles" 
 cleanup_workdir = true
-source_strategy = "copy"    # copy, move or none
+install_timeout_secs = 180 # per app, preparation + registration; queue time excluded
+parallel_installs = 4      # maximum simultaneous file preparation workers
 delete_original = false
 
 [extract]

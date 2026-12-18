@@ -36,7 +36,7 @@ At minimum, review `[app]` and `[bottles]` for your system. The example is confi
 
 The configuration has these sections:
 
-- `[app]` controls the working directory, whether source files are copied or moved, cleanup, and deletion of the original.
+- `[app]` controls the working directory, copy-only staging, cleanup, and deletion of the original after successful installation.
 - `[extract]` enables archive extraction. `extract_until` can be `"executable"`, `"noarchives"`, or `"maxdepth"`; `password` is optional.
 - `[executable]` controls executable discovery. `search_pattern` defaults to `"*.exe"`; `prefer_longest` and `ignore_common` help select the main executable.
 - `[bottles]` selects the Bottles root and bottle, installation directory, shortcut/library creation, force behavior, and RPG Maker compatibility handling.
@@ -78,3 +78,26 @@ environment.systemPackages = [
 ```
 
 The flake enables the unfree `unrar` dependency required by the Rust package.
+
+## Bulk installation
+
+Quote globs to let rustybottles expand them: `rustybottles 'downloads/*.zip'`.
+Files matched by multiple arguments are processed once. Each input gets a unique
+workspace, so identical archive filenames cannot collide during extraction.
+
+`app.parallel_installs` limits simultaneous preparation processes (default: available
+CPU count). `app.install_timeout_secs` defaults to 180 seconds; both settings must
+be positive integers. The budget covers active preparation and registration time;
+time waiting for another input or the sequential registration phase is excluded.
+Timed-out workers are terminated and reaped, including native archive operations.
+
+After all file operations finish, successful inputs register shortcuts and library
+entries sequentially. An input failure does not stop the rest; the final summary
+reports successes and failures, and any failure produces a nonzero exit status.
+Sources are always copied. Legacy `source_strategy` values are accepted but ignored.
+`delete_original = true` deletes an input only after its complete pipeline succeeds.
+Without `[bottles]`/`[executable]`, a successful extraction-only pipeline also counts
+as success. Failed inputs retain their sources. `cleanup_workdir = false` retains
+isolated workspaces and stage logs for inspection. Partial destination files may
+remain after failure; use `bottles.force = true` to retry. Two inputs targeting the
+same destination in one batch are rejected, even when force is enabled.
