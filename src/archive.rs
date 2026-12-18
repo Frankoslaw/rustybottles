@@ -83,7 +83,7 @@ fn extract_zip(source: &Path, target: &Path, password: Option<&str>) -> anyhow::
             archive.by_index(index)?
         };
 
-        let out_path = target.join(file.mangled_name());
+        let out_path = target.join(file.mangled_name()?);
 
         if file.is_dir() {
             fs::create_dir_all(&out_path)?;

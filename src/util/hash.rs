@@ -7,7 +7,7 @@ use walkdir::WalkDir;
 pub fn hash_file(path: &Path) -> Result<String> {
     let bytes =
         fs::read(path).with_context(|| format!("Failed to read file for hashing: {:?}", path))?;
-    Ok(format!("{:x}", Sha256::digest(bytes)))
+    Ok(hex(&Sha256::digest(bytes)))
 }
 
 pub fn hash_directory(dir: &Path) -> Result<String> {
@@ -26,5 +26,33 @@ pub fn hash_directory(dir: &Path) -> Result<String> {
         hasher.update(fs::read(&file)?);
     }
 
-    Ok(format!("{:x}", hasher.finalize()))
+    Ok(hex(&hasher.finalize()))
+}
+
+pub fn hex(bytes: &[u8]) -> String {
+    const DIGITS: &[u8; 16] = b"0123456789abcdef";
+    bytes
+        .iter()
+        .flat_map(|byte| {
+            [
+                DIGITS[(byte >> 4) as usize] as char,
+                DIGITS[(byte & 15) as usize] as char,
+            ]
+        })
+        .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn sha256_keeps_lowercase_hex_encoding() {
+        let file = tempfile::NamedTempFile::new().unwrap();
+        fs::write(file.path(), b"abc").unwrap();
+        assert_eq!(
+            hash_file(file.path()).unwrap(),
+            "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
+        );
+    }
 }

@@ -119,15 +119,12 @@ pub fn prepare(
     if let Some(reservations) = std::env::var_os("RUSTYBOTTLES_RESERVATIONS") {
         use sha2::{Digest, Sha256};
         let canonical_root = fs::canonicalize(&install_root)?;
-        let key = format!(
-            "{:x}",
-            Sha256::digest(
-                canonical_root
-                    .join(folder_name)
-                    .as_os_str()
-                    .as_encoded_bytes()
-            )
-        );
+        let key = hash::hex(&Sha256::digest(
+            canonical_root
+                .join(folder_name)
+                .as_os_str()
+                .as_encoded_bytes(),
+        ));
         fs::OpenOptions::new()
             .write(true)
             .create_new(true)
