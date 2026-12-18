@@ -3,6 +3,8 @@ on:
   push:
     tags: ['v*']
   workflow_dispatch:
+env:
+  NIX_CONFIG: "extra-experimental-features = nix-command flakes"
 permissions:
   contents: read
 concurrency:
@@ -12,25 +14,26 @@ jobs:
   build:
     runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - name: Detect existing Nix
+        id: nix
+        run: |
+          if command -v nix >/dev/null 2>&1; then
+            echo 'installed=true' >> "$GITHUB_OUTPUT"
+          fi
+      - uses: cachix/install-nix-action@d698718aa798980d17dd749f03beae0b51183399 # v31
+        if: steps.nix.outputs.installed != 'true'
+        with:
+          github_access_token: ${{ secrets.GITHUB_TOKEN }}
       - name: Validate release tag and version
         env:
           TAG: ${{ github.ref_name }}
-        run: python3 scripts/check-version.py --release "$TAG"
-      - name: Install build tools
-        run: sudo apt-get update && sudo apt-get install -y build-essential pkg-config
-      - name: Select toolchain from rust-toolchain.toml
-        run: rustup show active-toolchain
-      - run: python3 -m unittest discover -s tests -p 'test_*.py'
-      - run: sh -n install.sh scripts/release.sh scripts/package-release.sh
-      - run: cargo fmt --check
-      - run: cargo test --locked
-      - run: cargo clippy --locked --all-targets -- -D warnings
-      - name: Package release
-        env:
-          TAG: ${{ github.ref_name }}
-        run: sh scripts/package-release.sh "${TAG#v}"
-      - uses: actions/upload-artifact@v4
+        run: nix develop --no-update-lock-file --command python3 scripts/check-version.py --release "$TAG"
+      - name: Check in the shared Nix environment
+        run: nix develop --no-update-lock-file --command sh scripts/check.sh
+      - name: Build portable Linux executable with Nix
+        run: sh scripts/package-release.sh
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: release-assets
           path: dist/*
@@ -41,8 +44,8 @@ jobs:
     permissions:
       contents: write
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/download-artifact@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with:
           name: release-assets
           path: dist

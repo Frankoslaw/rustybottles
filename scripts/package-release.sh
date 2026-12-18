@@ -1,12 +1,10 @@
 #!/bin/sh
+# Build the same portable executable locally and in GitHub Actions.
 set -eu
-[ "$#" -eq 1 ] || { echo "Usage: $0 VERSION" >&2; exit 1; }
-version=$1
-target=x86_64-unknown-linux-gnu
-python3 scripts/check-version.py --release "v$version"
-cargo build --locked --release --target "$target"
+cd "$(git rev-parse --show-toplevel)"
+output=$(nix build --no-update-lock-file --no-link --print-out-paths .#release)
 mkdir -p dist
-archive="rustybottles-v${version}-${target}.tar.gz"
-# Keep a single top-level executable so installers need not interpret arbitrary paths.
-tar -czf "dist/$archive" -C "target/$target/release" rustybottles
-(cd dist && sha256sum "$archive" > "$archive.sha256")
+asset=rustybottles-linux-x86_64
+install -m 755 "$output/bin/rustybottles" "dist/$asset"
+(cd dist && sha256sum "$asset" > "$asset.sha256")
+printf 'Release assets written to dist/\n'

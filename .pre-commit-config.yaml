@@ -3,7 +3,7 @@ repos:
     hooks:
       - id: semver-bump
         name: Require a SemVer bump in the staged program version
-        entry: python3 scripts/check-version.py
+        entry: nix develop --no-update-lock-file --command python3 scripts/check-version.py
         language: system
         pass_filenames: false
         always_run: true

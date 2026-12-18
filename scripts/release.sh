@@ -5,16 +5,15 @@ set -eu
 tag=$1
 cd "$(git rev-parse --show-toplevel)"
 [ -z "$(git status --porcelain)" ] || { echo 'Commit all changes before releasing.' >&2; exit 1; }
-python3 scripts/check-version.py --release "$tag"
+nix develop --no-update-lock-file --command python3 scripts/check-version.py --release "$tag"
 if git rev-parse --verify "refs/tags/$tag" >/dev/null 2>&1; then
     echo "Tag $tag already exists." >&2
     exit 1
 fi
-python3 -m unittest discover -s tests -p 'test_*.py'
-sh -n install.sh scripts/release.sh scripts/package-release.sh
-cargo test --locked
-cargo fmt --check
-cargo clippy --locked --all-targets -- -D warnings
+nix develop --no-update-lock-file --command sh scripts/check.sh
+sh scripts/package-release.sh
+after_checks=$(git status --porcelain --untracked-files=no)
+[ -z "$after_checks" ] || { echo 'Checks modified tracked files; commit them before releasing.' >&2; exit 1; }
 git tag -a "$tag" -m "Release $tag"
 # Push only the tag. A failed push leaves the local tag available for retry.
 git push origin "refs/tags/$tag"

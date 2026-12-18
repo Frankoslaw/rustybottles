@@ -26,8 +26,8 @@ Options:
 
 ## Install a release
 
-Release binaries support **Linux x86-64 with glibc 2.39 or newer** (Ubuntu 24.04
-or equivalent). For other platforms, build from source or use Nix.
+The prebuilt **Linux x86-64** executable is statically linked and runs without
+Nix, Rust, or a particular glibc version.
 
 Install the latest published release with either command:
 
@@ -36,8 +36,8 @@ curl -fsSL https://raw.githubusercontent.com/Frankoslaw/rustybottles/main/instal
 wget -qO- https://raw.githubusercontent.com/Frankoslaw/rustybottles/main/install.sh | sh
 ```
 
-The installer downloads the archive and SHA-256 checksum, verifies it, checks the
-executable version, and installs to `~/.local/bin`. Add that directory to `PATH`.
+The installer downloads the binary and SHA-256 checksum, verifies it, checks that
+the executable runs, and installs to `~/.local/bin`. Add that directory to `PATH`.
 It replaces an existing binary only after those checks succeed. Configuration
 files are managed separately; start with `rustybottles.example.toml` below.
 
@@ -45,12 +45,30 @@ To choose a version or install directory:
 
 ```sh
 curl -fsSL https://raw.githubusercontent.com/Frankoslaw/rustybottles/main/install.sh | \
-  RUSTYBOTTLES_VERSION=v0.2.0 INSTALL_DIR="$HOME/bin" sh
+  RUSTYBOTTLES_VERSION=v0.2.1 INSTALL_DIR="$HOME/bin" sh
 ```
 
 These URLs become available once this branch is merged into `main` and the first
 release is published. Downloading and reviewing `install.sh` before running it is
 also supported: `sh install.sh`.
+
+## Shell completions
+
+Generate completions with the CLI and redirect stdout to your shell's directory:
+
+```sh
+# Bash
+mkdir -p ~/.local/share/bash-completion/completions
+rustybottles --generate-completion bash > ~/.local/share/bash-completion/completions/rustybottles
+
+# Fish
+mkdir -p ~/.config/fish/completions
+rustybottles --generate-completion fish > ~/.config/fish/completions/rustybottles.fish
+
+# Zsh (add ~/.zfunc to fpath before calling compinit)
+mkdir -p ~/.zfunc
+rustybottles --generate-completion zsh > ~/.zfunc/_rustybottles
+```
 
 ## Configuration
 
@@ -105,7 +123,20 @@ environment.systemPackages = [
 ];
 ```
 
-The flake enables the unfree `unrar` dependency required by the Rust package.
+`flake.lock` pins the build inputs; `rust-toolchain.toml` pins a dated Rust
+nightly with rustfmt, Clippy, and the musl target. Both development and release
+checks use these tools, including on GitHub Actions. The `unrar` crate builds its
+vendored C++ sources; a separately installed `unrar` package is unnecessary.
+
+```sh
+nix develop --no-update-lock-file --command sh scripts/check.sh
+sh scripts/package-release.sh  # nix build .#release; writes binary + checksum to dist/
+```
+
+The release derivation builds against musl and checks that the binary has no
+dynamic interpreter or shared-library dependencies. Only Cargo files, source,
+and tests enter the package source. `just check`, `just build`, and `just install`
+provide shortcuts for checks, the Nix package, and the prebuilt release installer.
 
 ## Bulk installation
 
@@ -132,34 +163,34 @@ same destination in one batch are rejected, even when force is enabled.
 
 ## Development and releases
 
-Install [pre-commit](https://pre-commit.com/) and use Python 3.11 or newer, then enable
-the hook in your checkout:
+Enter the pinned Nix development environment and enable the hook:
 
 ```sh
-pre-commit install
+nix develop --command pre-commit install
 ```
 
 The hook requires **every commit** to increase the staged `package.version` above
 `HEAD` using SemVer precedence. Prerelease versions are supported; changes to build
 metadata alone do not count as a bump. It checks the index, so an unstaged bump
-cannot accidentally satisfy it. Update `Cargo.toml`, run `cargo check` to refresh
-`Cargo.lock`, and stage both. Nix reads the version directly from `Cargo.toml`.
+cannot accidentally satisfy it. Update `Cargo.toml`, run
+`nix develop --command cargo check` to refresh `Cargo.lock`, and stage both. Nix reads the version directly from `Cargo.toml`.
 Git hooks are local; each contributor must install them.
 
 After committing the version bump, start a release from a clean checkout:
 
 ```sh
-./scripts/release.sh v0.2.0
+./scripts/release.sh v0.2.1
 ```
 
-The script validates that the tag matches the committed version, runs the checks,
-creates an annotated tag, and pushes **only that tag** to `origin`. It does not merge
-or push the branch. A failed push leaves the tag available to retry with
-`git push origin refs/tags/v0.2.0`.
+The script validates that the tag matches the committed version, runs the shared
+Nix checks and static release build, creates an annotated tag, and pushes **only
+that tag** to `origin`. It does not merge or push the branch. A failed push leaves the tag available to retry with
+`git push origin refs/tags/v0.2.1`.
 
-The release workflow tests and builds on Ubuntu 24.04, uploads a Linux x86-64
-`.tar.gz` and `.sha256`, then creates a **draft** GitHub release with generated
-notes. Prerelease tags are marked accordingly. Review the draft and publish it
+The release workflow reuses Nix when available (installs it otherwise), runs the
+same checks and Nix build as locally, uploads `rustybottles-linux-x86_64` and
+`rustybottles-linux-x86_64.sha256`, then creates a **draft** GitHub release with
+generated notes. Prerelease tags are marked accordingly. Review the draft and publish it
 in GitHub; the installer’s `latest` option uses the latest published stable
 release. Rerunning the workflow can replace draft assets, but refuses to modify
 a published release. The workflow can also be dispatched manually against a tag.

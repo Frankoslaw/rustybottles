@@ -11,3 +11,6 @@ rustybottles.toml
 /dist/
 __pycache__/
 *.pyc
+
+/result
+/result-*

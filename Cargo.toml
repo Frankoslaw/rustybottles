@@ -1,6 +1,6 @@
 [package]
 name = "rustybottles"
-version = "0.2.0"
+version = "0.2.1"
 edition = "2024"
 
 [dependencies]
@@ -28,7 +28,4 @@ serde_yaml = "0.9.34"
 sha2 = "0.11.3"
 chrono = "0.4.46"
 image = { version = "0.25.10", default-features = false, features = ["ico", "png"] }
-tempfile = "3.27.0"
-
-[dev-dependencies]
 tempfile = "3.27.0"
