@@ -1,71 +1,41 @@
-use anyhow::{Context, Result};
+use crate::{
+    bottles::install::{self, PreparedInstall},
+    config::Config,
+};
+use anyhow::{Context, Result, bail};
 use std::path::Path;
-
-use crate::config::Config;
-
-mod source;
-mod extract;
 mod executable;
+mod extract;
 pub mod labels;
+mod source;
 
-pub fn run(input_path: &Path, config: &Config) -> Result<()> {
-    log::info!("Starting pipeline for: {:?}", input_path);
-
-    let staged_file = source::process(input_path, &config.app)
-        .context("Source stage failed")?;
-
-    let mut extracted_paths = Vec::new();
-
-    let pipeline_result: Result<()> = (|| {
-        if config.extract.is_some() {
-            extracted_paths =
-                extract::process(&staged_file, config).context("Extraction stage failed")?;
-        } else {
-            log::info!("Pipeline halted: [extract] configuration missing.");
-            extracted_paths.push(staged_file.clone());
-        }
-
-        if let Some(exe_cfg) = &config.executable {
-            for branch_path in &extracted_paths {
-                let found_exes = executable::find_executables(branch_path, exe_cfg)?;
-
-                if found_exes.is_empty() {
-                    log::warn!("No executable found in branch: {:?}", branch_path);
-                    continue;
-                }
-
-                if let Some(bottle_cfg) = &config.bottles {
-                    for exe_path in found_exes {
-                        log::info!("Installing bottle for executable: {:?}", exe_path);
-
-                        let mut labels = labels::Labels::default();
-                        if let Some(overrides) = &config.overrides {
-                            labels.apply_overrides(branch_path, overrides);
-                        }
-
-                        crate::bottles::install::install(
-                            &exe_path,
-                            bottle_cfg,
-                            config.overrides.as_ref(),
-                            &labels,
-                        )
-                        .context("Bottle installation failed")?;
-                    }
-                }
+pub fn prepare(input: &Path, config: &Config, workspace: &Path) -> Result<Vec<PreparedInstall>> {
+    log::info!("[1/3] Copying source");
+    let staged = source::process(input, workspace).context("Source stage failed")?;
+    log::info!("[2/3] Extracting and finding executables");
+    let branches = if config.extract.is_some() {
+        extract::process(&staged, config).context("Extraction stage failed")?
+    } else {
+        vec![staged]
+    };
+    let mut prepared = Vec::new();
+    if let (Some(exe_cfg), Some(bottle_cfg)) = (&config.executable, &config.bottles) {
+        for branch in branches {
+            let mut labels = labels::Labels::default();
+            if let Some(overrides) = &config.overrides {
+                labels.apply_overrides(&branch, overrides);
             }
-        } else {
-            log::info!("Pipeline halted: [executable] configuration missing.");
+            for exe in executable::find_executables(&branch, exe_cfg)? {
+                log::info!("[3/3] Installing files for {}", exe.display());
+                prepared.push(
+                    install::prepare(&exe, bottle_cfg, config.overrides.as_ref(), &labels)
+                        .context("File installation stage failed")?,
+                );
+            }
         }
-
-        Ok(())
-    })();
-
-    if pipeline_result.is_err() {
-        let _ = source::cleanup(input_path, &staged_file, &extracted_paths, &config.app);
-        return pipeline_result;
+        if prepared.is_empty() {
+            bail!("No executable found; source preserved");
+        }
     }
-
-    source::cleanup(input_path, &staged_file, &extracted_paths, &config.app)?;
-    log::info!("Pipeline completed successfully.");
-    Ok(())
+    Ok(prepared)
 }

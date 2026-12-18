@@ -1,9 +1,8 @@
 use anyhow::{Context, Result, bail};
 use clap::{CommandFactory, Parser, ValueHint};
 use clap_complete::{Shell, generate};
-use glob::glob;
+use rustybottles::batch;
 use rustybottles::config::Config;
-use rustybottles::pipeline;
 use std::{env, path::PathBuf};
 
 #[derive(Parser, Debug)]
@@ -11,6 +10,10 @@ use std::{env, path::PathBuf};
 struct Args {
     #[arg(required_unless_present = "generate_completion", num_args = 1.., value_hint = ValueHint::AnyPath)]
     paths_or_globs: Vec<String>,
+    #[arg(long, hide = true)]
+    worker: Option<String>,
+    #[arg(long, hide = true)]
+    workspace: Option<PathBuf>,
 
     #[arg(short, long, value_name = "FILE", value_hint = ValueHint::FilePath)]
     config: Option<PathBuf>,
@@ -40,30 +43,16 @@ fn main() -> Result<()> {
     let config_path = resolve_config_path(args.config)?;
     let config = Config::load(&config_path).context("Failed to load configuration file")?;
 
-    for raw_pattern in args.paths_or_globs {
-        let expanded_pattern = shellexpand::full(&raw_pattern).context(format!(
-            "Failed to expand shell variables in: {}",
-            raw_pattern
-        ))?;
-
-        let escaped_pattern = escape_glob_meta_chars(&expanded_pattern);
-
-        let entries = glob(&escaped_pattern)
-            .context(format!("Failed to read glob pattern: {}", escaped_pattern))?;
-
-        for entry in entries {
-            match entry {
-                Ok(path) => {
-                    if path.is_file() {
-                        pipeline::run(&path, &config)?;
-                    }
-                }
-                Err(e) => log::error!("Error reading glob entry: {:?}", e),
-            }
-        }
+    if let Some(mode) = args.worker {
+        return batch::worker(
+            &mode,
+            &config,
+            &PathBuf::from(&args.paths_or_globs[0]),
+            &args.workspace.context("Worker workspace missing")?,
+        );
     }
-
-    Ok(())
+    let inputs = rustybottles::input::discover(&args.paths_or_globs)?;
+    batch::run(inputs, &std::fs::canonicalize(config_path)?, &config)
 }
 
 fn resolve_config_path(explicit: Option<PathBuf>) -> Result<PathBuf> {
@@ -77,27 +66,15 @@ fn resolve_config_path(explicit: Option<PathBuf>) -> Result<PathBuf> {
         .map(PathBuf::from)
         .context("HOME environment variable is not set")?;
 
-    for directory in [&current_dir, &home_dir] {
-        for name in ["rustybottles.toml", ".rustybottles.toml"] {
-            let path = directory.join(name);
-            if path.is_file() {
-                return Ok(path);
-            }
-        }
+    let candidate = [&current_dir, &home_dir]
+        .into_iter()
+        .flat_map(|directory| {
+            ["rustybottles.toml", ".rustybottles.toml"].map(|name| directory.join(name))
+        })
+        .find(|path| path.is_file());
+    if let Some(path) = candidate {
+        return Ok(path);
     }
 
     bail!("No configuration file found")
-}
-
-fn escape_glob_meta_chars(path: &str) -> String {
-    let mut escaped = String::new();
-    for c in path.chars() {
-        match c {
-            '[' => escaped.push_str("[[]"),
-            ']' => escaped.push_str("[]]"),
-            '?' => escaped.push_str("[?]"),
-            other => escaped.push(other),
-        }
-    }
-    escaped
 }

@@ -1,13 +1,14 @@
+use crate::bottles::quirks::{self, GameQuirks};
 use crate::bottles::{library, shortcut, template};
 use crate::config::{BottlesSettings, BottlesSettingsOverride, OverrideSettings};
 use crate::pipeline::labels::Labels;
-use crate::bottles::quirks::{self, GameQuirks};
 use crate::util::{copy, hash};
 use anyhow::{Context, Result, bail};
 use std::collections::HashMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 
+#[derive(serde::Serialize, serde::Deserialize)]
 pub struct ResolvedBottlesSettings {
     pub root_path: PathBuf,
     pub bottle: String,
@@ -59,7 +60,10 @@ pub fn resolve_settings(
     Ok(resolved)
 }
 
-fn apply_bottles_override(resolved: &mut ResolvedBottlesSettings, override_cfg: &BottlesSettingsOverride) {
+fn apply_bottles_override(
+    resolved: &mut ResolvedBottlesSettings,
+    override_cfg: &BottlesSettingsOverride,
+) {
     if let Some(root) = &override_cfg.root {
         resolved.root_path = root.clone();
     }
@@ -89,12 +93,12 @@ fn apply_bottles_override(resolved: &mut ResolvedBottlesSettings, override_cfg: 
     }
 }
 
-pub fn install(
+pub fn prepare(
     exe_path: &Path,
     base_cfg: &BottlesSettings,
     overrides: Option<&HashMap<String, OverrideSettings>>,
     labels: &Labels,
-) -> Result<()> {
+) -> Result<PreparedInstall> {
     let settings = resolve_settings(base_cfg, overrides, labels)?;
     let bottle_path = resolve_bottle(&settings.root_path, &settings.bottle)?;
 
@@ -111,6 +115,25 @@ pub fn install(
         .with_context(|| format!("Failed to create install path {:?}", install_root))?;
 
     let dest_folder = install_root.join(folder_name);
+    // A batch must never overwrite another input's destination, even with force enabled.
+    if let Some(reservations) = std::env::var_os("RUSTYBOTTLES_RESERVATIONS") {
+        use sha2::{Digest, Sha256};
+        let canonical_root = fs::canonicalize(&install_root)?;
+        let key = format!(
+            "{:x}",
+            Sha256::digest(
+                canonical_root
+                    .join(folder_name)
+                    .as_os_str()
+                    .as_encoded_bytes()
+            )
+        );
+        fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(PathBuf::from(reservations).join(key))
+            .context("Another input in this batch already claims this install destination")?;
+    }
     let dest_exe = dest_folder.join(
         exe_path
             .file_name()
@@ -126,29 +149,10 @@ pub fn install(
         .and_then(|s| s.to_str())
         .context("Executable has no file name")?;
 
-    let game_quirks = quirks::resolve(
-        game_folder,
-        exe_stem,
-        folder_name,
-        settings.rpgmaker_quirks,
-    );
+    let game_quirks = quirks::resolve(game_folder, exe_stem, folder_name, settings.rpgmaker_quirks);
 
     let bottle_yml_path = shortcut::bottle_yml_path(&bottle_path);
     let library_yml_path = library::library_yml_path(&settings.root_path)?;
-
-    if settings.force && settings.create_shortcut {
-        shortcut::remove_for_folder(&bottle_yml_path, &dest_folder)?;
-    }
-    if settings.force && settings.create_library {
-        let library_name = render_name(
-            &settings.library_tmpl,
-            &game_quirks,
-            folder_name,
-            &dest_folder,
-            &dest_exe,
-        )?;
-        library::remove_for_name(&library_yml_path, &settings.bottle, &library_name)?;
-    }
 
     if dest_folder.exists() {
         if settings.force {
@@ -159,14 +163,15 @@ pub fn install(
             bail!("Install destination already exists: {:?}", dest_folder);
         }
     } else {
-        if settings.create_shortcut && !settings.force {
-            if shortcut::exists(&bottle_yml_path, &dest_folder, &dest_exe)? {
-                bail!(
-                    "Shortcut already exists for {:?} in {:?}",
-                    dest_folder,
-                    bottle_yml_path
-                );
-            }
+        if settings.create_shortcut
+            && !settings.force
+            && shortcut::exists(&bottle_yml_path, &dest_folder, &dest_exe)?
+        {
+            bail!(
+                "Shortcut already exists for {:?} in {:?}",
+                dest_folder,
+                bottle_yml_path
+            );
         }
         if settings.create_library && !settings.force {
             let library_name = render_name(
@@ -190,43 +195,101 @@ pub fn install(
         .with_context(|| format!("Failed to copy {:?} to {:?}", game_folder, dest_folder))?;
     log::info!("Copied game folder to {:?}", dest_folder);
 
-    if settings.create_shortcut {
-        let shortcut_name = render_name(
-            &settings.shortcut_tmpl,
-            &game_quirks,
+    Ok(PreparedInstall {
+        settings,
+        bottle_path,
+        dest_folder,
+        dest_exe,
+        folder_name: folder_name.to_owned(),
+        executable_name: executable_name.to_owned(),
+        game_quirks,
+    })
+}
+
+#[derive(serde::Serialize, serde::Deserialize)]
+pub struct PreparedInstall {
+    settings: ResolvedBottlesSettings,
+    bottle_path: PathBuf,
+    dest_folder: PathBuf,
+    dest_exe: PathBuf,
+    folder_name: String,
+    executable_name: String,
+    game_quirks: GameQuirks,
+}
+
+impl PreparedInstall {
+    pub fn finish(&self) -> Result<()> {
+        let Self {
+            settings,
+            bottle_path,
+            dest_folder,
+            dest_exe,
             folder_name,
-            &dest_folder,
-            &dest_exe,
-        )?;
-        shortcut::add(
-            &bottle_yml_path,
-            &shortcut_name,
             executable_name,
-            &dest_folder,
-            &dest_exe,
-        )?;
-        log::info!("Created bottle shortcut '{}' in {:?}", shortcut_name, bottle_yml_path);
-    }
+            game_quirks,
+        } = self;
+        let bottle_yml_path = shortcut::bottle_yml_path(bottle_path);
+        let library_yml_path = library::library_yml_path(&settings.root_path)?;
+        if settings.force && settings.create_shortcut {
+            shortcut::remove_for_folder(&bottle_yml_path, dest_folder)?;
+        }
+        if settings.force && settings.create_library {
+            let library_name = render_name(
+                &settings.library_tmpl,
+                game_quirks,
+                folder_name,
+                dest_folder,
+                dest_exe,
+            )?;
+            library::remove_for_name(&library_yml_path, &settings.bottle, &library_name)?;
+        }
 
-    if settings.create_library {
-        let library_name = render_name(
-            &settings.library_tmpl,
-            &game_quirks,
-            folder_name,
-            &dest_folder,
-            &dest_exe,
-        )?;
-        library::add(
-            &library_yml_path,
-            &bottle_path,
-            &settings.bottle,
-            &library_name,
-            game_quirks.icon_source.as_ref(),
-        )?;
-        log::info!("Created library entry '{}' in {:?}", library_name, library_yml_path);
-    }
+        if settings.create_shortcut {
+            let shortcut_name = render_name(
+                &settings.shortcut_tmpl,
+                game_quirks,
+                folder_name,
+                dest_folder,
+                dest_exe,
+            )?;
+            shortcut::add(
+                &bottle_yml_path,
+                &shortcut_name,
+                executable_name,
+                dest_folder,
+                dest_exe,
+            )?;
+            log::info!(
+                "Created bottle shortcut '{}' in {:?}",
+                shortcut_name,
+                bottle_yml_path
+            );
+        }
 
-    Ok(())
+        if settings.create_library {
+            let library_name = render_name(
+                &settings.library_tmpl,
+                game_quirks,
+                folder_name,
+                dest_folder,
+                dest_exe,
+            )?;
+            library::add(
+                &library_yml_path,
+                bottle_path,
+                &settings.bottle,
+                &library_name,
+                game_quirks.icon_source.as_ref(),
+            )?;
+            log::info!(
+                "Created library entry '{}' in {:?}",
+                library_name,
+                library_yml_path
+            );
+        }
+
+        Ok(())
+    }
 }
 
 fn render_name(
@@ -260,14 +323,14 @@ fn render_name(
 fn resolve_bottle(root: &Path, bottle_name: &str) -> Result<PathBuf> {
     let mut bottles = Vec::new();
 
-    for entry in fs::read_dir(root)
-        .with_context(|| format!("Failed to read bottles root {:?}", root))?
+    for entry in
+        fs::read_dir(root).with_context(|| format!("Failed to read bottles root {:?}", root))?
     {
         let entry = entry?;
-        if entry.path().is_dir() {
-            if let Some(name) = entry.file_name().to_str() {
-                bottles.push(name.to_string());
-            }
+        if entry.path().is_dir()
+            && let Some(name) = entry.file_name().to_str()
+        {
+            bottles.push(name.to_string());
         }
     }
 

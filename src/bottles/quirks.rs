@@ -15,14 +15,14 @@ struct RpgMakerWindow {
     icon: Option<String>,
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 pub struct GameQuirks {
     pub game_name: String,
     pub exe_name: String,
     pub icon_source: Option<IconSource>,
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 pub enum IconSource {
     PackageIcon(PathBuf),
     Executable(PathBuf),
@@ -39,23 +39,21 @@ pub fn resolve(
 
     let mut icon_source = None;
 
-    if rpgmaker_quirks {
-        if let Some(rpgmaker) = detect_rpgmaker_package(game_folder) {
-            if let Some(name) = rpgmaker.game_name {
-                game_name = name;
-            }
-            if let Some(icon_path) = rpgmaker.icon_path {
-                icon_source = Some(IconSource::PackageIcon(icon_path));
-            }
+    if rpgmaker_quirks && let Some(rpgmaker) = detect_rpgmaker_package(game_folder) {
+        if let Some(name) = rpgmaker.game_name {
+            game_name = name;
+        }
+        if let Some(icon_path) = rpgmaker.icon_path {
+            icon_source = Some(IconSource::PackageIcon(icon_path));
         }
     }
 
     game_name = normalize_game_name(&game_name, folder_name);
 
-    if icon_source.is_none() {
-        if let Some(exe_path) = find_executable_path(game_folder, exe_stem) {
-            icon_source = Some(IconSource::Executable(exe_path));
-        }
+    if icon_source.is_none()
+        && let Some(exe_path) = find_executable_path(game_folder, exe_stem)
+    {
+        icon_source = Some(IconSource::Executable(exe_path));
     }
 
     GameQuirks {
@@ -95,7 +93,10 @@ fn detect_rpgmaker_package(game_folder: &Path) -> Option<RpgMakerPackageInfo> {
         .filter(|icon| !icon.is_empty())
         .map(|icon| game_folder.join(icon));
 
-    Some(RpgMakerPackageInfo { game_name, icon_path })
+    Some(RpgMakerPackageInfo {
+        game_name,
+        icon_path,
+    })
 }
 
 struct RpgMakerPackageInfo {
@@ -138,10 +139,7 @@ mod tests {
 
         let info = detect_rpgmaker_package(dir.path()).unwrap();
         assert_eq!(info.game_name.as_deref(), Some("My RPG"));
-        assert_eq!(
-            info.icon_path,
-            Some(dir.path().join("www/icon/icon.png"))
-        );
+        assert_eq!(info.icon_path, Some(dir.path().join("www/icon/icon.png")));
     }
 
     #[test]

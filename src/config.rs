@@ -32,15 +32,6 @@ pub struct Config {
     pub overrides: Option<HashMap<String, OverrideSettings>>,
 }
 
-#[derive(Debug, Deserialize, Default)]
-#[serde(rename_all = "lowercase")]
-pub enum SourceStrategy {
-    #[default]
-    None,
-    Copy,
-    Move,
-}
-
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct AppSettings {
@@ -50,8 +41,13 @@ pub struct AppSettings {
     pub workdir: PathBuf,
     #[serde(default = "default_true")]
     pub cleanup_workdir: bool,
-    #[serde(default)]
-    pub source_strategy: SourceStrategy,
+    // Accepted for compatibility; staging always copies.
+    #[serde(default, rename = "source_strategy")]
+    pub legacy_source_strategy: Option<String>,
+    #[serde(default = "default_timeout")]
+    pub install_timeout_secs: std::num::NonZeroU64,
+    #[serde(default = "default_parallelism")]
+    pub parallel_installs: std::num::NonZeroUsize,
     #[serde(default)]
     pub delete_original: bool,
 }
@@ -145,8 +141,8 @@ impl Config {
         let content = std::fs::read_to_string(path)
             .with_context(|| format!("Failed to read config at {:?}", path))?;
 
-        let mut config: Config = toml::from_str(&content)
-            .context("Failed to parse TOML configuration syntax")?;
+        let mut config: Config =
+            toml::from_str(&content).context("Failed to parse TOML configuration syntax")?;
 
         config.app.workdir = Self::expand_path(&config.app.workdir_str)
             .context("Failed to expand app.workdir path variables")?;
@@ -158,13 +154,16 @@ impl Config {
 
         if let Some(ref mut overrides) = config.overrides {
             for (engine_name, override_setting) in overrides.iter_mut() {
-                if let Some(ref mut bottles_override) = override_setting.bottles {
-                    if let Some(ref root_str) = bottles_override.root_str {
-                        let expanded = Self::expand_path(root_str).with_context(|| {
-                            format!("Failed expanding root path override for engine: {}", engine_name)
-                        })?;
-                        bottles_override.root = Some(expanded);
-                    }
+                if let Some(ref mut bottles_override) = override_setting.bottles
+                    && let Some(ref root_str) = bottles_override.root_str
+                {
+                    let expanded = Self::expand_path(root_str).with_context(|| {
+                        format!(
+                            "Failed expanding root path override for engine: {}",
+                            engine_name
+                        )
+                    })?;
+                    bottles_override.root = Some(expanded);
                 }
             }
         }
@@ -176,4 +175,11 @@ impl Config {
         let expanded = shellexpand::full(raw_path)?;
         Ok(PathBuf::from(expanded.into_owned()))
     }
+}
+
+fn default_timeout() -> std::num::NonZeroU64 {
+    std::num::NonZeroU64::new(180).unwrap()
+}
+fn default_parallelism() -> std::num::NonZeroUsize {
+    std::thread::available_parallelism().unwrap_or(std::num::NonZeroUsize::new(1).unwrap())
 }
