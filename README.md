@@ -24,6 +24,34 @@ Options:
 -V, --version          Print version
 ```
 
+## Install a release
+
+Release binaries support **Linux x86-64 with glibc 2.39 or newer** (Ubuntu 24.04
+or equivalent). For other platforms, build from source or use Nix.
+
+Install the latest published release with either command:
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/Frankoslaw/rustybottles/main/install.sh | sh
+wget -qO- https://raw.githubusercontent.com/Frankoslaw/rustybottles/main/install.sh | sh
+```
+
+The installer downloads the archive and SHA-256 checksum, verifies it, checks the
+executable version, and installs to `~/.local/bin`. Add that directory to `PATH`.
+It replaces an existing binary only after those checks succeed. Configuration
+files are managed separately; start with `rustybottles.example.toml` below.
+
+To choose a version or install directory:
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/Frankoslaw/rustybottles/main/install.sh | \
+  RUSTYBOTTLES_VERSION=v0.2.0 INSTALL_DIR="$HOME/bin" sh
+```
+
+These URLs become available once this branch is merged into `main` and the first
+release is published. Downloading and reviewing `install.sh` before running it is
+also supported: `sh install.sh`.
+
 ## Configuration
 
 Start with the included example:
@@ -101,3 +129,43 @@ as success. Failed inputs retain their sources. `cleanup_workdir = false` retain
 isolated workspaces and stage logs for inspection. Partial destination files may
 remain after failure; use `bottles.force = true` to retry. Two inputs targeting the
 same destination in one batch are rejected, even when force is enabled.
+
+## Development and releases
+
+Install [pre-commit](https://pre-commit.com/) and use Python 3.11 or newer, then enable
+the hook in your checkout:
+
+```sh
+pre-commit install
+```
+
+The hook requires **every commit** to increase the staged `package.version` above
+`HEAD` using SemVer precedence. Prerelease versions are supported; changes to build
+metadata alone do not count as a bump. It checks the index, so an unstaged bump
+cannot accidentally satisfy it. Update `Cargo.toml`, run `cargo check` to refresh
+`Cargo.lock`, and stage both. Nix reads the version directly from `Cargo.toml`.
+Git hooks are local; each contributor must install them.
+
+After committing the version bump, start a release from a clean checkout:
+
+```sh
+./scripts/release.sh v0.2.0
+```
+
+The script validates that the tag matches the committed version, runs the checks,
+creates an annotated tag, and pushes **only that tag** to `origin`. It does not merge
+or push the branch. A failed push leaves the tag available to retry with
+`git push origin refs/tags/v0.2.0`.
+
+The release workflow tests and builds on Ubuntu 24.04, uploads a Linux x86-64
+`.tar.gz` and `.sha256`, then creates a **draft** GitHub release with generated
+notes. Prerelease tags are marked accordingly. Review the draft and publish it
+in GitHub; the installer’s `latest` option uses the latest published stable
+release. Rerunning the workflow can replace draft assets, but refuses to modify
+a published release. The workflow can also be dispatched manually against a tag.
+
+Offline tests for the installer and SemVer hook:
+
+```sh
+python3 -m unittest discover -s tests -p 'test_*.py'
+```

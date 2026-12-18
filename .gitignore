@@ -7,3 +7,7 @@ rustybottles.toml
 
 .idea
 .vscode
+# Release artifacts and Python test caches
+/dist/
+__pycache__/
+*.pyc
