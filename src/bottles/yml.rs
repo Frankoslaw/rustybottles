@@ -17,8 +17,7 @@ pub struct ExternalProgram {
 }
 
 pub fn load(path: &Path) -> Result<Value> {
-    let content = fs::read_to_string(path)
-        .with_context(|| format!("Failed to read {:?}", path))?;
+    let content = fs::read_to_string(path).with_context(|| format!("Failed to read {:?}", path))?;
     serde_yaml::from_str(&content).with_context(|| format!("Failed to parse {:?}", path))
 }
 
@@ -141,10 +140,7 @@ pub fn add_program(path: &Path, program: &ExternalProgram) -> Result<()> {
             Value::from("executable"),
             Value::String(program.executable.clone()),
         ),
-        (
-            Value::from("folder"),
-            Value::String(program.folder.clone()),
-        ),
+        (Value::from("folder"), Value::String(program.folder.clone())),
         (
             Value::from("icon"),
             Value::String("com.usebottles.bottles-program".to_string()),
@@ -154,7 +150,8 @@ pub fn add_program(path: &Path, program: &ExternalProgram) -> Result<()> {
         (Value::from("path"), Value::String(program.path.clone())),
     ]);
 
-    external_programs_mut(&mut doc)?.insert(Value::String(program.id.clone()), Value::Mapping(entry));
+    external_programs_mut(&mut doc)?
+        .insert(Value::String(program.id.clone()), Value::Mapping(entry));
     save(path, &mut doc)?;
     Ok(())
 }

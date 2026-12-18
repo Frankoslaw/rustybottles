@@ -12,8 +12,12 @@ pub fn has_executable(dir: &Path, settings: &ExecutableSettings) -> Result<bool>
 
 pub fn find_executables(dir: &Path, settings: &ExecutableSettings) -> Result<Vec<PathBuf>> {
     let mut found = Vec::new();
-    let pattern = Pattern::new(&settings.search_pattern)
-        .with_context(|| format!("invalid executable search_pattern: {}", settings.search_pattern))?;
+    let pattern = Pattern::new(&settings.search_pattern).with_context(|| {
+        format!(
+            "invalid executable search_pattern: {}",
+            settings.search_pattern
+        )
+    })?;
 
     if let Ok(entries) = fs::read_dir(dir) {
         for entry in entries.flatten() {
@@ -42,13 +46,13 @@ pub fn find_executables(dir: &Path, settings: &ExecutableSettings) -> Result<Vec
         }
     }
 
-    if settings.prefer_longest && found.len() > 1 {
-        if let Some(longest) = found
+    if settings.prefer_longest
+        && found.len() > 1
+        && let Some(longest) = found
             .iter()
             .max_by_key(|p| p.file_name().map(|n| n.len()).unwrap_or(0))
-        {
-            return Ok(vec![longest.clone()]);
-        }
+    {
+        return Ok(vec![longest.clone()]);
     }
 
     Ok(found)

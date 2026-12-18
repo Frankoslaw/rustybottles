@@ -5,8 +5,8 @@ use std::path::{Path, PathBuf};
 use walkdir::WalkDir;
 
 pub fn hash_file(path: &Path) -> Result<String> {
-    let bytes = fs::read(path)
-        .with_context(|| format!("Failed to read file for hashing: {:?}", path))?;
+    let bytes =
+        fs::read(path).with_context(|| format!("Failed to read file for hashing: {:?}", path))?;
     Ok(format!("{:x}", Sha256::digest(bytes)))
 }
 
@@ -21,10 +21,7 @@ pub fn hash_directory(dir: &Path) -> Result<String> {
 
     let mut hasher = Sha256::new();
     for file in files {
-        let relative = file
-            .strip_prefix(dir)
-            .unwrap_or(&file)
-            .to_string_lossy();
+        let relative = file.strip_prefix(dir).unwrap_or(&file).to_string_lossy();
         hasher.update(relative.as_bytes());
         hasher.update(fs::read(&file)?);
     }

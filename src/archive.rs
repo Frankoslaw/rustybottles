@@ -1,8 +1,5 @@
 use anyhow::Context;
-use std::{
-    fs, io,
-    path::Path,
-};
+use std::{fs, io, path::Path};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum ArchiveType {

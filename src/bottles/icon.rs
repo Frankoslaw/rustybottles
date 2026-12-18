@@ -25,7 +25,8 @@ fn copy_png(src: &Path, dest: &Path) -> Result<()> {
 }
 
 fn extract_exe_icon(exe_path: &Path, dest_png: &Path) -> Result<()> {
-    let temp_dir = tempfile::tempdir().context("Failed to create temp directory for icon extraction")?;
+    let temp_dir =
+        tempfile::tempdir().context("Failed to create temp directory for icon extraction")?;
     let ico_path = temp_dir.path().join("icon.ico");
 
     let status = Command::new("wrestool")

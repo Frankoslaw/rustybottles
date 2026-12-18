@@ -27,10 +27,9 @@ pub fn load(path: &Path) -> Result<HashMap<Uuid, LibraryEntry>> {
         return Ok(HashMap::new());
     }
 
-    let content = fs::read_to_string(path)
-        .with_context(|| format!("Failed to read {:?}", path))?;
-    let value: Value = serde_yaml::from_str(&content)
-        .with_context(|| format!("Failed to parse {:?}", path))?;
+    let content = fs::read_to_string(path).with_context(|| format!("Failed to read {:?}", path))?;
+    let value: Value =
+        serde_yaml::from_str(&content).with_context(|| format!("Failed to parse {:?}", path))?;
 
     let Some(map) = value.as_mapping() else {
         return Ok(HashMap::new());
@@ -66,12 +65,19 @@ pub fn save(path: &Path, entries: &HashMap<Uuid, LibraryEntry>) -> Result<()> {
         map.insert(Value::String(key.to_string()), entry_to_value(entry));
     }
 
-    let yaml = serde_yaml::to_string(&Value::Mapping(map)).context("Failed to serialize library.yml")?;
+    let yaml =
+        serde_yaml::to_string(&Value::Mapping(map)).context("Failed to serialize library.yml")?;
     fs::write(path, yaml).with_context(|| format!("Failed to write {:?}", path))
 }
 
-pub fn has_entry_by_name(entries: &HashMap<Uuid, LibraryEntry>, bottle_path: &str, name: &str) -> bool {
-    entries.values().any(|e| e.bottle_path == bottle_path && e.name == name)
+pub fn has_entry_by_name(
+    entries: &HashMap<Uuid, LibraryEntry>,
+    bottle_path: &str,
+    name: &str,
+) -> bool {
+    entries
+        .values()
+        .any(|e| e.bottle_path == bottle_path && e.name == name)
 }
 
 pub fn remove_entries_for_bottle_name(
@@ -125,8 +131,14 @@ fn parse_entry(key: Uuid, map: &Mapping) -> Option<LibraryEntry> {
 
 fn entry_to_value(entry: &LibraryEntry) -> Value {
     let bottle = Mapping::from_iter([
-        (Value::from("name"), Value::String(entry.bottle_name.clone())),
-        (Value::from("path"), Value::String(entry.bottle_path.clone())),
+        (
+            Value::from("name"),
+            Value::String(entry.bottle_name.clone()),
+        ),
+        (
+            Value::from("path"),
+            Value::String(entry.bottle_path.clone()),
+        ),
     ]);
 
     Value::Mapping(Mapping::from_iter([
@@ -142,7 +154,9 @@ fn entry_to_value(entry: &LibraryEntry) -> Value {
 }
 
 pub fn icon_path(bottle_path: &Path, library_name: &str) -> PathBuf {
-    bottle_path.join("icons").join(format!("{library_name}.png"))
+    bottle_path
+        .join("icons")
+        .join(format!("{library_name}.png"))
 }
 
 #[cfg(test)]

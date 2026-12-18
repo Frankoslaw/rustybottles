@@ -20,11 +20,7 @@ pub fn remove_for_name(path: &Path, bottle_path: &str, name: &str) -> Result<usi
 
 pub fn exists(path: &Path, bottle_path: &str, name: &str) -> Result<bool> {
     let entries = library_yml::load(path)?;
-    Ok(library_yml::has_entry_by_name(
-        &entries,
-        bottle_path,
-        name,
-    ))
+    Ok(library_yml::has_entry_by_name(&entries, bottle_path, name))
 }
 
 pub fn add(
@@ -39,10 +35,10 @@ pub fn add(
     let id = Uuid::new_v4();
     let icon = library_yml::icon_path(bottle_dir, library_name);
 
-    if let Some(icon_source) = icon_source {
-        if let Err(err) = crate::bottles::icon::create_library_icon(icon_source, &icon) {
-            log::warn!("Failed to create library icon at {:?}: {}", icon, err);
-        }
+    if let Some(icon_source) = icon_source
+        && let Err(err) = crate::bottles::icon::create_library_icon(icon_source, &icon)
+    {
+        log::warn!("Failed to create library icon at {:?}: {}", icon, err);
     }
 
     let entry = LibraryEntry {

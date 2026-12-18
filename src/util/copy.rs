@@ -21,9 +21,8 @@ pub fn copy_dir(src: &Path, dst: &Path) -> Result<()> {
                 fs::create_dir_all(parent)
                     .with_context(|| format!("Failed to create parent directory {:?}", parent))?;
             }
-            fs::copy(entry.path(), &target).with_context(|| {
-                format!("Failed to copy {:?} to {:?}", entry.path(), target)
-            })?;
+            fs::copy(entry.path(), &target)
+                .with_context(|| format!("Failed to copy {:?} to {:?}", entry.path(), target))?;
         }
     }
 
