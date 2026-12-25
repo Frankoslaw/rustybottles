@@ -1,5 +1,6 @@
 //! Independent metadata stages operating on an extracted game tree.
 
+pub mod engine;
 pub mod executable;
 
 use std::collections::HashMap;
