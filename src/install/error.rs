@@ -5,9 +5,13 @@ pub enum InstallError {
 
     #[error("archive extraction failed")]
     Extraction(#[source] anyhow::Error),
+
     #[error("executable selection failed")]
     Selection(#[source] anyhow::Error),
 
     #[error("copy to destination failed")]
     Copy(#[source] anyhow::Error),
+
+    #[error("temporary cleanup failed")]
+    Cleanup(#[source] anyhow::Error),
 }

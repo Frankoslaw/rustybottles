@@ -21,6 +21,7 @@ enum Command {
     Install {
         archive: PathBuf,
 
+        /// Existing parent directory in which the game folder will be created.
         #[arg(long, required_unless_present = "list_executables")]
         target: Option<PathBuf>,
 
@@ -79,9 +80,12 @@ pub(super) fn run() -> Result<()> {
                 return Ok(());
             }
 
+            let parent = target.context("--target is required for installation")?;
+            let target = parent.join(archive_directory_name(&archive)?);
+
             let request = InstallRequest {
                 archive,
-                target: target.context("--target is required for installation")?,
+                target,
                 backend: backend.into(),
                 shallow: !deep_copy,
                 selection: exe.map_or(SelectionMode::Ask, SelectionMode::Exact),
@@ -96,6 +100,42 @@ pub(super) fn run() -> Result<()> {
     }
 
     Ok(())
+}
+
+fn archive_directory_name(archive: &Path) -> Result<PathBuf> {
+    let name = archive
+        .file_name()
+        .context("archive path has no filename")?;
+    let path = Path::new(name);
+    let extension = path.extension();
+
+    let stem = match extension.and_then(|ext| ext.to_str()) {
+        Some(ext) if ext.eq_ignore_ascii_case("gz") => {
+            let stem = path.with_extension("");
+            if stem
+                .extension()
+                .is_some_and(|ext| ext.eq_ignore_ascii_case("tar"))
+            {
+                stem.with_extension("")
+            } else {
+                stem
+            }
+        }
+        Some(ext)
+            if ["tgz", "zip", "rar", "7z", "tar"]
+                .iter()
+                .any(|known| ext.eq_ignore_ascii_case(known)) =>
+        {
+            path.with_extension("")
+        }
+        _ => path.to_path_buf(),
+    };
+
+    ensure!(
+        !stem.as_os_str().is_empty(),
+        "archive filename has no usable game name"
+    );
+    Ok(stem)
 }
 
 struct TerminalSelector;

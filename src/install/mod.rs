@@ -1,28 +1,58 @@
 mod error;
+mod executable;
 
 use std::fs;
-use std::path::{Component, Path, PathBuf};
+use std::path::{Path, PathBuf};
 
-use anyhow::{Context, Result, bail, ensure};
+use anyhow::{Context, Result};
+use fs_extra::dir::{CopyOptions, copy};
 
 pub use error::InstallError;
 
-use crate::{ExecutableSelector, InstallRequest, InstallResult, SelectionMode, archive};
+use crate::{ExecutableSelector, InstallRequest, InstallResult, archive};
+
+struct PreparedInstall {
+    source: PathBuf,
+    format: archive::ArchiveFormat,
+    root: PathBuf,
+}
 
 pub(super) fn install_game(
     request: &InstallRequest,
     selector: &mut dyn ExecutableSelector,
 ) -> Result<InstallResult, InstallError> {
-    if request.shallow {
-        install_shallow(request, selector)
+    let staging = if request.shallow {
+        Some(
+            tempfile::tempdir()
+                .context("cannot create temporary staging directory")
+                .map_err(InstallError::Preparation)?,
+        )
     } else {
-        install_full(request)
+        None
+    };
+
+    let extraction_target = staging
+        .as_ref()
+        .map(|dir| dir.path().join("extracted"))
+        .unwrap_or_else(|| request.target.clone());
+
+    let prepared = prepare(&request.archive, &extraction_target)?;
+    let root = extract(prepared, request.backend, staging.is_none())?;
+    let result = post_install(&root, request, selector)?;
+
+    if let Some(staging) = staging {
+        staging
+            .close()
+            .context("installation completed, but temporary staging cleanup failed")
+            .map_err(InstallError::Cleanup)?;
     }
+
+    Ok(result)
 }
 
-fn install_full(request: &InstallRequest) -> Result<InstallResult, InstallError> {
-    let source = fs::canonicalize(&request.archive)
-        .with_context(|| format!("cannot resolve archive {}", request.archive.display()))
+fn prepare(source: &Path, target: &Path) -> Result<PreparedInstall, InstallError> {
+    let source = fs::canonicalize(source)
+        .with_context(|| format!("cannot resolve archive {}", source.display()))
         .map_err(InstallError::Preparation)?;
 
     if !source.is_file() {
@@ -36,6 +66,72 @@ fn install_full(request: &InstallRequest) -> Result<InstallResult, InstallError>
         .and_then(|format| format.context("unsupported archive format"))
         .map_err(InstallError::Preparation)?;
 
+    fs::create_dir(target)
+        .with_context(|| {
+            format!(
+                "cannot create target {}; it must not exist and its parent must exist",
+                target.display()
+            )
+        })
+        .map_err(InstallError::Preparation)?;
+
+    let root = fs::canonicalize(target)
+        .with_context(|| format!("cannot resolve target {}", target.display()))
+        .map_err(InstallError::Preparation)?;
+
+    Ok(PreparedInstall {
+        source,
+        format,
+        root,
+    })
+}
+
+fn extract(
+    prepared: PreparedInstall,
+    backend: crate::ExtractionBackend,
+    preserve_target: bool,
+) -> Result<PathBuf, InstallError> {
+    let result = archive::extract(&prepared.source, &prepared.root, backend, prepared.format)
+        .and_then(|()| archive::extract_nested(&prepared.root, backend));
+
+    result
+        .with_context(|| {
+            if preserve_target {
+                format!(
+                    "partial installation preserved at {}",
+                    prepared.root.display()
+                )
+            } else {
+                "temporary extraction failed".to_owned()
+            }
+        })
+        .map_err(InstallError::Extraction)?;
+
+    Ok(prepared.root)
+}
+
+fn post_install(
+    extracted_root: &Path,
+    request: &InstallRequest,
+    selector: &mut dyn ExecutableSelector,
+) -> Result<InstallResult, InstallError> {
+    if !request.shallow {
+        return Ok(InstallResult {
+            root: extracted_root.to_path_buf(),
+            executable: None,
+        });
+    }
+
+    let candidates =
+        executable::find_executables(extracted_root).map_err(InstallError::Selection)?;
+    let executable = executable::select_executable(&candidates, &request.selection, selector)
+        .map_err(InstallError::Selection)?;
+    let source = extracted_root.join(&executable);
+    let source_dir = source.parent().expect("relative executable has a parent");
+    let name = source
+        .file_name()
+        .expect("discovered executable has a name");
+
     fs::create_dir(&request.target)
         .with_context(|| {
             format!(
@@ -43,101 +139,27 @@ fn install_full(request: &InstallRequest) -> Result<InstallResult, InstallError>
                 request.target.display()
             )
         })
-        .map_err(InstallError::Preparation)?;
+        .map_err(InstallError::Copy)?;
 
-    let root = fs::canonicalize(&request.target)
-        .with_context(|| format!("cannot resolve target {}", request.target.display()))
-        .map_err(InstallError::Preparation)?;
-
-    archive::extract(&source, &root, request.backend, format)
+    let options = CopyOptions::new().content_only(true);
+    copy(source_dir, &request.target, &options)
         .with_context(|| {
             format!(
-                "extraction failed; partial installation preserved at {}",
-                root.display()
+                "copy failed; partial installation may remain at {}",
+                request.target.display()
             )
         })
-        .map_err(InstallError::Extraction)?;
-
-    archive::extract_nested(&root, request.backend)
-        .with_context(|| {
-            format!(
-                "nested extraction failed; partial installation preserved at {}",
-                root.display()
-            )
-        })
-        .map_err(InstallError::Extraction)?;
-
-    Ok(InstallResult {
-        root,
-        executable: None,
-    })
-}
-
-pub(super) fn list_executables(
-    archive: &Path,
-    backend: crate::ExtractionBackend,
-) -> Result<Vec<PathBuf>, InstallError> {
-    let staging = tempfile::tempdir()
-        .context("cannot create temporary staging directory")
-        .map_err(InstallError::Preparation)?;
-
-    let request = InstallRequest {
-        archive: archive.to_path_buf(),
-        target: staging.path().join("extracted"),
-        backend,
-        shallow: false,
-        selection: SelectionMode::Ask,
-    };
-
-    let staged = install_full(&request)?;
-    let candidates = find_executables(&staged.root).map_err(InstallError::Selection)?;
-
-    staging
-        .close()
-        .context("cannot clean temporary staging directory")
-        .map_err(InstallError::Preparation)?;
-
-    Ok(candidates)
-}
-
-fn install_shallow(
-    request: &InstallRequest,
-    selector: &mut dyn ExecutableSelector,
-) -> Result<InstallResult, InstallError> {
-    let staging = tempfile::tempdir()
-        .context("cannot create temporary staging directory")
-        .map_err(InstallError::Preparation)?;
-
-    let staged_request = InstallRequest {
-        archive: request.archive.clone(),
-        target: staging.path().join("extracted"),
-        backend: request.backend,
-        shallow: false,
-        selection: SelectionMode::Ask,
-    };
-
-    let staged = install_full(&staged_request)?;
-    let candidates = find_executables(&staged.root).map_err(InstallError::Selection)?;
-    let executable = select_executable(&candidates, &request.selection, selector)
-        .map_err(InstallError::Selection)?;
-
-    let source = staged.root.join(&executable);
-    let source_dir = source.parent().expect("relative executable has a parent");
-    let name = source
-        .file_name()
-        .expect("discovered executable has a name");
-
-    copy_to_destination(source_dir, &request.target).map_err(InstallError::Copy)?;
+        .map_err(InstallError::Copy)?;
 
     let root = fs::canonicalize(&request.target)
-        .context("cannot resolve installation target")
+        .with_context(|| {
+            format!(
+                "cannot resolve installation target {}",
+                request.target.display()
+            )
+        })
         .map_err(InstallError::Copy)?;
     let executable = root.join(name);
-
-    staging
-        .close()
-        .context("cannot clean temporary staging directory")
-        .map_err(InstallError::Copy)?;
 
     Ok(InstallResult {
         root,
@@ -145,101 +167,22 @@ fn install_shallow(
     })
 }
 
-fn find_executables(root: &Path) -> Result<Vec<PathBuf>> {
-    let mut pending = vec![PathBuf::new()];
-    let mut found = Vec::new();
+pub(super) fn list_executables(
+    source: &Path,
+    backend: crate::ExtractionBackend,
+) -> Result<Vec<PathBuf>, InstallError> {
+    let staging = tempfile::tempdir()
+        .context("cannot create temporary staging directory")
+        .map_err(InstallError::Preparation)?;
 
-    while let Some(relative) = pending.pop() {
-        let directory = root.join(&relative);
-        for entry in fs::read_dir(&directory)
-            .with_context(|| format!("cannot read {}", directory.display()))?
-        {
-            let entry = entry?;
-            let path = relative.join(entry.file_name());
-            let kind = entry.file_type()?;
+    let prepared = prepare(source, &staging.path().join("extracted"))?;
+    let root = extract(prepared, backend, false)?;
+    let candidates = executable::find_executables(&root).map_err(InstallError::Selection)?;
 
-            if kind.is_dir() {
-                pending.push(path);
-            } else if kind.is_file()
-                && path
-                    .extension()
-                    .is_some_and(|ext| ext.eq_ignore_ascii_case("exe"))
-            {
-                found.push(path);
-            }
-        }
-    }
+    staging
+        .close()
+        .context("cannot clean temporary staging directory")
+        .map_err(InstallError::Cleanup)?;
 
-    found.sort();
-    Ok(found)
-}
-
-fn select_executable(
-    candidates: &[PathBuf],
-    mode: &SelectionMode,
-    selector: &mut dyn ExecutableSelector,
-) -> Result<PathBuf> {
-    match mode {
-        SelectionMode::Exact(path) => {
-            ensure!(
-                path.components().all(|c| matches!(c, Component::Normal(_))),
-                "executable must be a relative path within the archive"
-            );
-            ensure!(
-                candidates.contains(path),
-                "executable not found in archive: {}",
-                path.display()
-            );
-            Ok(path.clone())
-        }
-        SelectionMode::Ask => match candidates.len() {
-            0 => bail!("no executables found in archive"),
-            1 => Ok(candidates[0].clone()),
-            _ => {
-                let index = selector.select(candidates)?;
-                candidates
-                    .get(index)
-                    .cloned()
-                    .context("selector returned an invalid index")
-            }
-        },
-    }
-}
-
-fn copy_to_destination(source: &Path, target: &Path) -> Result<()> {
-    fs::create_dir(target).with_context(|| {
-        format!(
-            "cannot create target {}; it must not exist and its parent must exist",
-            target.display()
-        )
-    })?;
-
-    let mut pending = vec![(source.to_path_buf(), target.to_path_buf())];
-    while let Some((from, to)) = pending.pop() {
-        for entry in
-            fs::read_dir(&from).with_context(|| format!("cannot read {}", from.display()))?
-        {
-            let entry = entry?;
-            let source = entry.path();
-            let destination = to.join(entry.file_name());
-            let kind = entry.file_type()?;
-
-            if kind.is_dir() {
-                fs::create_dir(&destination)?;
-                pending.push((source, destination));
-            } else if kind.is_file() {
-                fs::copy(&source, &destination).with_context(|| {
-                    format!(
-                        "cannot copy {} to {}",
-                        source.display(),
-                        destination.display()
-                    )
-                })?;
-            } else {
-                bail!("unsupported entry in installation: {}", source.display());
-            }
-        }
-    }
-
-    Ok(())
+    Ok(candidates)
 }

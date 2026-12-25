@@ -76,9 +76,28 @@ pub(crate) fn extract_nested(root: &Path, backend: ExtractionBackend) -> Result<
                     );
                 }
 
-                let mut name = entry.file_name();
-                name.push(".extracted");
-                let target = directory.join(name);
+                let target = match format {
+                    ArchiveFormat::TarGzip => {
+                        let name = entry.file_name();
+                        let path = Path::new(&name);
+                        if path
+                            .extension()
+                            .is_some_and(|ext| ext.eq_ignore_ascii_case("gz"))
+                        {
+                            let stem = path.with_extension("");
+                            if stem
+                                .extension()
+                                .is_some_and(|ext| ext.eq_ignore_ascii_case("tar"))
+                            {
+                                directory.join(stem.with_extension(""))
+                            } else {
+                                directory.join(stem)
+                            }
+                        } else {
+                            directory.join(path.with_extension(""))
+                        }
+                    }
+                };
                 fs::create_dir(&target).with_context(|| {
                     format!("cannot create nested archive target {}", target.display())
                 })?;
