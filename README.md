@@ -13,7 +13,7 @@ rustybottles install game1.zip game2.7z --install-path ~/Games
 rustybottles install '~/Downloads/*.zip' --install-path ~/Games
 ```
 
-Each source is installed separately. Processing stops on the first failure; earlier successful installs remain in place. `--cleanup-source` applies to each successful install.
+Each source is installed separately. Processing stops on the first failure; earlier successful installs remain in place. `--cleanup-source` applies to each successful install. Files named like `game.part1.rar`, `game.part2.rar` are treated as one source; pass any part or a glob matching them. All parts are removed only after successful installation when source cleanup is enabled.
 
 Use `--list-executables` to see relative paths, repeat `--exe PATH` to select specific executables, or `--deep-copy` to keep the full extracted tree. When multiple executables are found, select one or more with space and confirm with Enter. Each selection is installed separately; multiple selections use their executable names as destination folder names, adding a numeric suffix when names repeat. If a later installation fails, earlier installations remain and the source is preserved. `rustybottles install --help` lists the extraction and selection options.
 

@@ -36,7 +36,9 @@ fn extract_source(
             copy(path, root, &options)
                 .with_context(|| format!("cannot copy directory {}", path.display()))?;
         }
-        Source::Archive(path, format) => archive::extract(path, root, backend, *format, password)?,
+        Source::Archive(parts, format) => {
+            archive::extract_parts(parts, root, backend, *format, password)?
+        }
         Source::File(path) => {
             let name = path.file_name().context("source has no filename")?;
             fs::copy(path, root.join(name))

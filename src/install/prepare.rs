@@ -8,7 +8,7 @@ use crate::{archive, metadata};
 
 pub(super) enum Source {
     Directory(PathBuf),
-    Archive(PathBuf, archive::ArchiveFormat),
+    Archive(Vec<PathBuf>, archive::ArchiveFormat),
     File(PathBuf),
 }
 
@@ -32,6 +32,17 @@ pub(super) fn prepare(
         archive::detect_format(&source).map_err(InstallError::Preparation)?
     } else {
         None
+    };
+
+    let prepared = match format {
+        Some(format) => {
+            let parts = archive::source_parts(&source).map_err(InstallError::Preparation)?;
+            let format =
+                archive::group_format(&parts, format).map_err(InstallError::Preparation)?;
+            Source::Archive(parts, format)
+        }
+        None if source.is_dir() => Source::Directory(source.clone()),
+        None => Source::File(source.clone()),
     };
 
     if source.is_dir() {
@@ -62,9 +73,5 @@ pub(super) fn prepare(
 
     context.set_root(root.clone());
 
-    Ok(match format {
-        Some(format) => Source::Archive(source, format),
-        None if source.is_dir() => Source::Directory(source),
-        None => Source::File(source),
-    })
+    Ok(prepared)
 }

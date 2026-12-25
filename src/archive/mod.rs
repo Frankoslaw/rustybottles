@@ -1,3 +1,4 @@
+mod parts;
 mod unpack;
 
 #[cfg(feature = "builtin-unpacking")]
@@ -8,6 +9,9 @@ use std::io::Read;
 use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result};
+
+use parts::is_rar_volume;
+pub use parts::{part_name, source_parts};
 
 #[derive(Debug, Default, Clone, Copy)]
 pub enum ExtractionBackend {
@@ -21,10 +25,11 @@ pub enum ExtractionBackend {
     Builtin,
 }
 
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum ArchiveFormat {
     TarGzip,
     Rar,
+    RarParts,
     Zip,
     SevenZip,
 }
@@ -80,11 +85,24 @@ pub(crate) fn extract_nested(
         let (directory, depth) = match task {
             Task::Directory(path, depth) => (path, depth),
             Task::Archive(path, format, depth) => {
+                if !path.exists() {
+                    continue;
+                }
+                let parts = source_parts(&path)?;
+                let format = group_format(&parts, format)?;
                 let directory = path.parent().context("nested archive has no parent")?;
                 let target = match format {
-                    ArchiveFormat::Rar | ArchiveFormat::Zip | ArchiveFormat::SevenZip => directory
-                        .join(path.file_name().context("archive has no name")?)
-                        .with_extension(""),
+                    ArchiveFormat::Rar
+                    | ArchiveFormat::RarParts
+                    | ArchiveFormat::Zip
+                    | ArchiveFormat::SevenZip => {
+                        let name = path.file_name().context("archive has no name")?;
+                        if let Some((base, _, _)) = name.to_str().and_then(part_name) {
+                            directory.join(base)
+                        } else {
+                            directory.join(name).with_extension("")
+                        }
+                    }
                     ArchiveFormat::TarGzip => {
                         let name = Path::new(path.file_name().context("archive has no name")?);
                         if name
@@ -108,17 +126,19 @@ pub(crate) fn extract_nested(
                 fs::create_dir(&target).with_context(|| {
                     format!("cannot create nested archive target {}", target.display())
                 })?;
-                extract(
-                    &path,
+                extract_parts(
+                    &parts,
                     &target,
                     backend,
                     format,
                     settings.password.as_deref(),
                 )
                 .with_context(|| format!("cannot extract nested archive {}", path.display()))?;
-                fs::remove_file(&path).with_context(|| {
-                    format!("cannot remove extracted archive {}", path.display())
-                })?;
+                for part in parts {
+                    fs::remove_file(&part).with_context(|| {
+                        format!("cannot remove extracted archive {}", part.display())
+                    })?;
+                }
                 (target, depth + 1)
             }
         };
@@ -166,6 +186,32 @@ pub(crate) fn extract_nested(
         pending.extend(children);
     }
     Ok(())
+}
+
+pub(crate) fn extract_parts(
+    parts: &[PathBuf],
+    target: &Path,
+    backend: ExtractionBackend,
+    format: ArchiveFormat,
+    password: Option<&str>,
+) -> Result<()> {
+    let first = parts.first().context("archive has no parts")?;
+    if matches!(format, ArchiveFormat::RarParts) {
+        return extract(first, target, backend, format, password);
+    }
+    for part in parts {
+        extract(part, target, backend, format, password)
+            .with_context(|| format!("cannot extract archive part {}", part.display()))?;
+    }
+    Ok(())
+}
+
+pub(crate) fn group_format(parts: &[PathBuf], format: ArchiveFormat) -> Result<ArchiveFormat> {
+    if parts.len() > 1 && is_rar_volume(&parts[0], format)? {
+        Ok(ArchiveFormat::RarParts)
+    } else {
+        Ok(format)
+    }
 }
 
 pub(crate) fn extract(

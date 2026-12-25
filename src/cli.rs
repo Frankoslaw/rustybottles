@@ -480,10 +480,12 @@ fn expand_sources(inputs: &[PathBuf]) -> Result<Vec<PathBuf>> {
         };
 
         for path in matches {
-            let canonical = std::fs::canonicalize(&path)
-                .with_context(|| format!("cannot resolve source {}", path.display()))?;
+            let parts = rustybottles::source_parts(&path)?;
+            let first = parts.first().context("source has no archive parts")?;
+            let canonical = std::fs::canonicalize(first)
+                .with_context(|| format!("cannot resolve source {}", first.display()))?;
             if seen.insert(canonical) {
-                sources.push(path);
+                sources.push(first.clone());
             }
         }
     }
@@ -515,6 +517,11 @@ fn source_directory_name(archive: &Path) -> Result<PathBuf> {
         .file_name()
         .context("archive path has no filename")?;
     let path = Path::new(name);
+    if archive.is_file()
+        && let Some((base, _, _)) = name.to_str().and_then(rustybottles::archive_part_name)
+    {
+        return Ok(PathBuf::from(base));
+    }
     if archive.is_dir() {
         return Ok(path.to_path_buf());
     }

@@ -136,6 +136,10 @@ fn run_install(
     }
 
     let prepared = prepare::prepare(&mut context, &request.archive, &extraction_target)?;
+    let cleanup_sources = match &prepared {
+        prepare::Source::Archive(parts, _) if parts.len() > 1 => parts.clone(),
+        _ => vec![request.archive.clone()],
+    };
     extract::extract(
         &mut context,
         prepared,
@@ -219,30 +223,31 @@ fn run_install(
     }
 
     if request.cleanup_source {
-        let source = &request.archive;
-        let metadata = std::fs::symlink_metadata(source)
-            .with_context(|| {
-                format!(
-                    "installation completed at {}, but cannot inspect source {}",
-                    root.display(),
-                    source.display()
-                )
-            })
-            .map_err(InstallError::Cleanup)?;
-        let cleanup = if metadata.is_dir() {
-            std::fs::remove_dir_all(source)
-        } else {
-            std::fs::remove_file(source)
-        };
-        cleanup
-            .with_context(|| {
-                format!(
-                    "installation completed at {}, but cannot remove source {}",
-                    root.display(),
-                    source.display()
-                )
-            })
-            .map_err(InstallError::Cleanup)?;
+        for source in &cleanup_sources {
+            let metadata = std::fs::symlink_metadata(source)
+                .with_context(|| {
+                    format!(
+                        "installation completed at {}, but cannot inspect source {}",
+                        root.display(),
+                        source.display()
+                    )
+                })
+                .map_err(InstallError::Cleanup)?;
+            let cleanup = if metadata.is_dir() {
+                std::fs::remove_dir_all(source)
+            } else {
+                std::fs::remove_file(source)
+            };
+            cleanup
+                .with_context(|| {
+                    format!(
+                        "installation completed at {}, but cannot remove source {}",
+                        root.display(),
+                        source.display()
+                    )
+                })
+                .map_err(InstallError::Cleanup)?;
+        }
     }
 
     Ok(InstallResult { installations })

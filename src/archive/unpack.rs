@@ -14,7 +14,7 @@ pub(super) fn extract(
 ) -> Result<()> {
     match format {
         ArchiveFormat::TarGzip => extract_tar_gzip(source, target),
-        ArchiveFormat::Rar => extract_rar(source, target, password),
+        ArchiveFormat::Rar | ArchiveFormat::RarParts => extract_rar(source, target, password),
         ArchiveFormat::Zip | ArchiveFormat::SevenZip => extract_with_7z(source, target, password),
     }
 }

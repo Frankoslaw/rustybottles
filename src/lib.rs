@@ -6,7 +6,8 @@ pub mod metadata;
 
 use std::path::{Path, PathBuf};
 
-pub use archive::ExtractionBackend;
+pub use archive::part_name as archive_part_name;
+pub use archive::{ExtractionBackend, source_parts};
 pub use install::InstallError;
 
 #[derive(Debug, Clone)]
