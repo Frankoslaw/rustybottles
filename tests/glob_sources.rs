@@ -90,6 +90,7 @@ fn failed_archive_does_not_stop_later_glob_matches() {
         .unwrap();
     assert!(!output.status.success());
     assert!(String::from_utf8_lossy(&output.stderr).contains("a-broken.zip"));
+    assert!(String::from_utf8_lossy(&output.stderr).contains("7z failed"));
     assert!(target.join("b-good/game.exe").is_file());
 }
 

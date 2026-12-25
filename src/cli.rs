@@ -310,7 +310,11 @@ pub(super) fn run() -> Result<()> {
                             }
                         }
                         Err(error) => {
-                            eprintln!("Error listing {}: {error:#}", source.display());
+                            eprintln!(
+                                "Error listing {}: {:#}",
+                                source.display(),
+                                anyhow::Error::new(error)
+                            );
                             failures += 1;
                         }
                     }
@@ -472,7 +476,11 @@ pub(super) fn run() -> Result<()> {
                         }
                     }
                     Err(error) => {
-                        eprintln!("Error installing {}: {error:#}", archive.display());
+                        eprintln!(
+                            "Error installing {}: {:#}",
+                            archive.display(),
+                            anyhow::Error::new(error)
+                        );
                         failures += 1;
                     }
                 }
