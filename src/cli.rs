@@ -291,24 +291,31 @@ pub(super) fn run() -> Result<()> {
                 template = value;
             }
 
-            let sources = expand_sources(&archives)?;
+            let (sources, mut failures) = expand_sources(&archives)?;
             if list {
                 let multiple = sources.len() > 1;
                 for source in &sources {
                     if multiple {
                         println!("{}:", source.display());
                     }
-                    for path in list_executables_with_settings(
+                    match list_executables_with_settings(
                         source,
                         backend.into(),
                         &extraction,
                         &pattern,
-                    )
-                    .with_context(|| format!("cannot list executables in {}", source.display()))?
-                    {
-                        println!("{}", path.display());
+                    ) {
+                        Ok(paths) => {
+                            for path in paths {
+                                println!("{}", path.display());
+                            }
+                        }
+                        Err(error) => {
+                            eprintln!("Error listing {}: {error:#}", source.display());
+                            failures += 1;
+                        }
                     }
                 }
+                ensure!(failures == 0, "{failures} source(s) failed");
                 return Ok(());
             }
 
@@ -375,15 +382,23 @@ pub(super) fn run() -> Result<()> {
                 None
             };
 
+            ensure!(
+                install_path.is_some() || bottles.is_some(),
+                "--install-path is required unless Bottles is configured"
+            );
             for archive in sources {
-                let folder_name = source_directory_name(&archive)?;
+                let folder_name = match source_directory_name(&archive) {
+                    Ok(name) => name,
+                    Err(error) => {
+                        eprintln!("Error preparing {}: {error:#}", archive.display());
+                        failures += 1;
+                        continue;
+                    }
+                };
                 let explicit_install_path = install_path.is_some();
                 let destination = match &install_path {
                     Some(parent) => parent.join(&folder_name),
-                    None if bottles.is_some() => folder_name,
-                    None => {
-                        anyhow::bail!("--install-path is required unless Bottles is configured")
-                    }
+                    None => folder_name,
                 };
                 let mut request = InstallRequest::new(archive.clone(), destination);
                 request.backend = backend.into();
@@ -447,24 +462,32 @@ pub(super) fn run() -> Result<()> {
                     );
                 }
 
-                let result = install_game(&request, &mut TerminalSelector)
-                    .with_context(|| format!("failed to install {}", archive.display()))?;
-                for installed in result.installations {
-                    println!("Installed to {}", installed.root.display());
-                    if let Some(executable) = installed.executable {
-                        println!("Executable: {}", executable.display());
+                match install_game(&request, &mut TerminalSelector) {
+                    Ok(result) => {
+                        for installed in result.installations {
+                            println!("Installed to {}", installed.root.display());
+                            if let Some(executable) = installed.executable {
+                                println!("Executable: {}", executable.display());
+                            }
+                        }
+                    }
+                    Err(error) => {
+                        eprintln!("Error installing {}: {error:#}", archive.display());
+                        failures += 1;
                     }
                 }
             }
+            ensure!(failures == 0, "{failures} source(s) failed");
         }
     }
 
     Ok(())
 }
 
-fn expand_sources(inputs: &[PathBuf]) -> Result<Vec<PathBuf>> {
+fn expand_sources(inputs: &[PathBuf]) -> Result<(Vec<PathBuf>, usize)> {
     let mut sources = Vec::new();
     let mut seen = std::collections::HashSet::new();
+    let mut failures = 0;
 
     for input in inputs {
         let matches = if input.exists() {
@@ -489,16 +512,35 @@ fn expand_sources(inputs: &[PathBuf]) -> Result<Vec<PathBuf>> {
         };
 
         for path in matches {
-            let parts = rustybottles::source_parts(&path)?;
-            let first = parts.first().context("source has no archive parts")?;
-            let canonical = std::fs::canonicalize(first)
-                .with_context(|| format!("cannot resolve source {}", first.display()))?;
-            if seen.insert(canonical) {
-                sources.push(first.clone());
+            let resolved = (|| -> Result<PathBuf> {
+                let parts = rustybottles::source_parts(&path)?;
+                parts
+                    .into_iter()
+                    .next()
+                    .context("source has no archive parts")
+            })();
+            let first = match resolved {
+                Ok(first) => first,
+                Err(error) => {
+                    eprintln!("Error preparing {}: {error:#}", path.display());
+                    failures += 1;
+                    continue;
+                }
+            };
+            match std::fs::canonicalize(&first) {
+                Ok(canonical) => {
+                    if seen.insert(canonical) {
+                        sources.push(first);
+                    }
+                }
+                Err(error) => {
+                    eprintln!("Error resolving {}: {error}", first.display());
+                    failures += 1;
+                }
             }
         }
     }
-    Ok(sources)
+    Ok((sources, failures))
 }
 
 fn load_config(explicit: Option<PathBuf>) -> Result<Option<rustybottles::config::Config>> {
