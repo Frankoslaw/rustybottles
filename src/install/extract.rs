@@ -12,25 +12,31 @@ pub(super) fn extract(
     source: Source,
     backend: crate::ExtractionBackend,
     recursive: bool,
+    password: Option<&str>,
 ) -> Result<()> {
     let root = context.root();
 
-    extract_source(&source, root, backend)?;
+    extract_source(&source, root, backend, password)?;
     if recursive {
-        archive::extract_nested(root, backend)?;
+        archive::extract_nested(root, backend, password)?;
     }
 
     Ok(())
 }
 
-fn extract_source(source: &Source, root: &Path, backend: crate::ExtractionBackend) -> Result<()> {
+fn extract_source(
+    source: &Source,
+    root: &Path,
+    backend: crate::ExtractionBackend,
+    password: Option<&str>,
+) -> Result<()> {
     match source {
         Source::Directory(path) => {
             let options = CopyOptions::new().content_only(true);
             copy(path, root, &options)
                 .with_context(|| format!("cannot copy directory {}", path.display()))?;
         }
-        Source::Archive(path, format) => archive::extract(path, root, backend, *format)?,
+        Source::Archive(path, format) => archive::extract(path, root, backend, *format, password)?,
         Source::File(path) => {
             let name = path.file_name().context("source has no filename")?;
             fs::copy(path, root.join(name))

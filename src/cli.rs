@@ -90,9 +90,16 @@ pub(super) fn run() -> Result<()> {
                     .as_ref()
                     .and_then(|cfg| cfg.executable.as_ref())
                     .map_or("*.exe", |cfg| cfg.search_pattern.as_str());
-                for path in
-                    list_executables_with_settings(&archive, backend.into(), recursive, pattern)?
-                {
+                for path in list_executables_with_settings(
+                    &archive,
+                    backend.into(),
+                    recursive,
+                    pattern,
+                    config
+                        .as_ref()
+                        .and_then(|cfg| cfg.extract.as_ref())
+                        .and_then(|cfg| cfg.password.as_deref()),
+                )? {
                     println!("{}", path.display());
                 }
                 return Ok(());
@@ -112,6 +119,7 @@ pub(super) fn run() -> Result<()> {
                 }
                 if let Some(settings) = &config.extract {
                     request.extract_recursive = settings.extract_recursive;
+                    request.password = settings.password.clone();
                 }
                 if let Some(overrides) = &config.overrides {
                     request.engine_rules = Some(
@@ -159,12 +167,6 @@ fn load_config(explicit: Option<PathBuf>) -> Result<Option<rustybottles::config:
         return Ok(None);
     };
     let config = rustybottles::config::Config::load(&path)?;
-    if let Some(settings) = &config.extract {
-        ensure!(
-            settings.password.is_none(),
-            "extract.password is not supported by this installer"
-        );
-    }
     eprintln!(
         "Loaded config {}; legacy workdir, deletion, automatic selection, extraction branching, force, and Bottles settings are not applied",
         path.display()

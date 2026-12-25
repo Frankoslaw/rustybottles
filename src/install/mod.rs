@@ -52,6 +52,7 @@ pub(super) fn install_game(
         prepared,
         request.backend,
         request.extract_recursive,
+        request.password.as_deref(),
     )
     .with_context(|| {
         if staging.is_some() {
@@ -85,6 +86,7 @@ pub(super) fn list_executables(
     backend: crate::ExtractionBackend,
     recursive: bool,
     pattern: &str,
+    password: Option<&str>,
 ) -> Result<Vec<PathBuf>, InstallError> {
     let staging = tempfile::tempdir()
         .context("cannot create temporary staging directory")
@@ -93,7 +95,7 @@ pub(super) fn list_executables(
     let target = staging.path().join("extracted");
     let mut context = metadata::MetadataContext::new(target.clone());
     let prepared = prepare::prepare(&mut context, source, &target)?;
-    extract::extract(&mut context, prepared, backend, recursive)
+    extract::extract(&mut context, prepared, backend, recursive, password)
         .context("temporary extraction failed")
         .map_err(InstallError::Extraction)?;
     let candidates = metadata::executable::find_matching_executables(context.root(), pattern)

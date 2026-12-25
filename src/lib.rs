@@ -17,6 +17,7 @@ pub struct InstallRequest {
     pub selection: SelectionMode,
     pub executable_pattern: String,
     pub extract_recursive: bool,
+    pub password: Option<String>,
     pub engine_rules: Option<std::collections::BTreeMap<String, metadata::engine::EngineRule>>,
 }
 
@@ -30,6 +31,7 @@ impl InstallRequest {
             selection: SelectionMode::Ask,
             executable_pattern: "*.exe".into(),
             extract_recursive: true,
+            password: None,
             engine_rules: None,
         }
     }
@@ -65,7 +67,7 @@ pub fn list_executables(
     archive: &Path,
     backend: ExtractionBackend,
 ) -> Result<Vec<PathBuf>, InstallError> {
-    install::list_executables(archive, backend, true, "*.exe")
+    install::list_executables(archive, backend, true, "*.exe", None)
 }
 
 /// List executables using the supplied extraction and discovery settings.
@@ -74,6 +76,7 @@ pub fn list_executables_with_settings(
     backend: ExtractionBackend,
     recursive: bool,
     pattern: &str,
+    password: Option<&str>,
 ) -> Result<Vec<PathBuf>, InstallError> {
-    install::list_executables(source, backend, recursive, pattern)
+    install::list_executables(source, backend, recursive, pattern, password)
 }

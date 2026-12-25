@@ -24,12 +24,13 @@ pub enum ExtractionBackend {
 #[derive(Debug, Clone, Copy)]
 pub(crate) enum ArchiveFormat {
     TarGzip,
+    Rar,
 }
 
 pub(crate) fn detect_format(source: &Path) -> Result<Option<ArchiveFormat>> {
     let mut file =
         File::open(source).with_context(|| format!("cannot open file {}", source.display()))?;
-    let mut header = [0; 3];
+    let mut header = [0; 8];
     let mut read = 0;
 
     while read < header.len() {
@@ -37,19 +38,29 @@ pub(crate) fn detect_format(source: &Path) -> Result<Option<ArchiveFormat>> {
             .read(&mut header[read..])
             .with_context(|| format!("cannot read header from {}", source.display()))?;
         if count == 0 {
-            return Ok(None);
+            break;
         }
         read += count;
     }
 
-    Ok(match header {
-        [0x1f, 0x8b, 0x08] => Some(ArchiveFormat::TarGzip),
+    Ok(match &header[..read] {
+        [0x1f, 0x8b, 0x08, ..] => Some(ArchiveFormat::TarGzip),
+        bytes
+            if bytes.starts_with(b"Rar!\x1a\x07\x00")
+                || bytes.starts_with(b"Rar!\x1a\x07\x01\x00") =>
+        {
+            Some(ArchiveFormat::Rar)
+        }
         _ => None,
     })
 }
 
 /// Extract nested archives into sibling directories and remove each archive after success.
-pub(crate) fn extract_nested(root: &Path, backend: ExtractionBackend) -> Result<()> {
+pub(crate) fn extract_nested(
+    root: &Path,
+    backend: ExtractionBackend,
+    password: Option<&str>,
+) -> Result<()> {
     const MAX_ARCHIVE_DEPTH: usize = 32;
     let mut pending = vec![(PathBuf::from(root), 0)];
 
@@ -77,6 +88,9 @@ pub(crate) fn extract_nested(root: &Path, backend: ExtractionBackend) -> Result<
                 }
 
                 let target = match format {
+                    ArchiveFormat::Rar => {
+                        directory.join(Path::new(&entry.file_name()).with_extension(""))
+                    }
                     ArchiveFormat::TarGzip => {
                         let name = entry.file_name();
                         let path = Path::new(&name);
@@ -102,7 +116,7 @@ pub(crate) fn extract_nested(root: &Path, backend: ExtractionBackend) -> Result<
                     format!("cannot create nested archive target {}", target.display())
                 })?;
 
-                extract(&path, &target, backend, format)
+                extract(&path, &target, backend, format, password)
                     .with_context(|| format!("cannot extract nested archive {}", path.display()))?;
                 fs::remove_file(&path).with_context(|| {
                     format!("cannot remove extracted archive {}", path.display())
@@ -121,10 +135,11 @@ pub(crate) fn extract(
     target: &Path,
     backend: ExtractionBackend,
     format: ArchiveFormat,
+    password: Option<&str>,
 ) -> Result<()> {
     match backend {
-        ExtractionBackend::Command => unpack::extract(source, target, format),
+        ExtractionBackend::Command => unpack::extract(source, target, format, password),
         #[cfg(feature = "builtin-unpacking")]
-        ExtractionBackend::Builtin => unpack_builtin::extract(source, target, format),
+        ExtractionBackend::Builtin => unpack_builtin::extract(source, target, format, password),
     }
 }

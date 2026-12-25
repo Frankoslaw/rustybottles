@@ -5,13 +5,14 @@ edition = "2024"
 
 [features]
 default = []
-builtin-unpacking = ["dep:flate2", "dep:tar"]
+builtin-unpacking = ["dep:flate2", "dep:tar", "dep:unrar"]
 
 [dependencies]
 anyhow = "1.0.105"
 clap = { version = "4.6.10", features = ["derive"] }
 flate2 = { version = "1.1.11", optional = true }
 tar = { version = "0.4.47", optional = true }
+unrar = { version = "0.5.8", optional = true }
 thiserror = "2.0.24"
 dialoguer = { version = "0.12", default-features = false }
 tempfile = "3"
