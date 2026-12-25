@@ -20,8 +20,9 @@ struct Cli {
 #[derive(Subcommand)]
 enum Command {
     Install {
-        /// Archive, directory, or individual file to install.
-        archive: PathBuf,
+        /// Archives, directories, files, or quoted glob patterns to install.
+        #[arg(required = true, num_args = 1..)]
+        archives: Vec<PathBuf>,
 
         /// Configuration file (defaults to rustybottles.toml in the current directory or home).
         #[arg(short, long)]
@@ -173,7 +174,7 @@ impl From<CliExtractionBackend> for ExtractionBackend {
 pub(super) fn run() -> Result<()> {
     match Cli::parse().command {
         Command::Install {
-            archive,
+            archives,
             install_path,
             backend,
             config,
@@ -253,11 +254,23 @@ pub(super) fn run() -> Result<()> {
                 template = value;
             }
 
+            let sources = expand_sources(&archives)?;
             if list {
-                for path in
-                    list_executables_with_settings(&archive, backend.into(), &extraction, &pattern)?
-                {
-                    println!("{}", path.display());
+                let multiple = sources.len() > 1;
+                for source in &sources {
+                    if multiple {
+                        println!("{}:", source.display());
+                    }
+                    for path in list_executables_with_settings(
+                        source,
+                        backend.into(),
+                        &extraction,
+                        &pattern,
+                    )
+                    .with_context(|| format!("cannot list executables in {}", source.display()))?
+                    {
+                        println!("{}", path.display());
+                    }
                 }
                 return Ok(());
             }
@@ -326,72 +339,114 @@ pub(super) fn run() -> Result<()> {
                 None
             };
 
-            let folder_name = source_directory_name(&archive)?;
-            let explicit_install_path = install_path.is_some();
-            let install_path = match install_path {
-                Some(parent) => parent.join(&folder_name),
-                None if bottles.is_some() => folder_name,
-                None => anyhow::bail!("--install-path is required unless Bottles is configured"),
-            };
-            let mut request = InstallRequest::new(archive, install_path);
-            request.backend = backend.into();
-            request.shallow = !deep_copy;
-            request.selection = if auto {
-                SelectionMode::Auto {
-                    prefer_longest: prefer_longest
-                        || config.as_ref().is_some_and(|cfg| cfg.meta.prefer_longest),
-                    ignore_common: ignore_common
-                        || config.as_ref().is_some_and(|cfg| cfg.meta.ignore_common),
+            for archive in sources {
+                let folder_name = source_directory_name(&archive)?;
+                let explicit_install_path = install_path.is_some();
+                let destination = match &install_path {
+                    Some(parent) => parent.join(&folder_name),
+                    None if bottles.is_some() => folder_name,
+                    None => {
+                        anyhow::bail!("--install-path is required unless Bottles is configured")
+                    }
+                };
+                let mut request = InstallRequest::new(archive.clone(), destination);
+                request.backend = backend.into();
+                request.shallow = !deep_copy;
+                request.selection = if auto {
+                    SelectionMode::Auto {
+                        prefer_longest: prefer_longest
+                            || config.as_ref().is_some_and(|cfg| cfg.meta.prefer_longest),
+                        ignore_common: ignore_common
+                            || config.as_ref().is_some_and(|cfg| cfg.meta.ignore_common),
+                    }
+                } else {
+                    exe.clone().map_or(SelectionMode::Ask, SelectionMode::Exact)
+                };
+                request.executable_pattern = pattern.clone();
+                request.name_template = template.clone();
+                request.extraction = extraction.clone();
+                request.cleanup_source = clean_source;
+                request.force =
+                    !no_force && (force || config.as_ref().is_some_and(|cfg| cfg.extract.force));
+
+                request.bottles = bottles.clone();
+                request.bottles_cli = bottles_cli.clone();
+                request.bottles_use_install_path = explicit_install_path;
+                request.bottles_force = if force {
+                    Some(true)
+                } else if no_force {
+                    Some(false)
+                } else {
+                    None
+                };
+
+                if let Some(config) = &config {
+                    request.overrides = config.overrides.clone();
+                    request.engine_rules = Some(
+                        config
+                            .overrides
+                            .iter()
+                            .map(|(name, rule)| {
+                                (
+                                    name.clone(),
+                                    rustybottles::metadata::engine::EngineRule {
+                                        search_files: rule.search_files.clone(),
+                                        search_recursive: rule.search_recursive,
+                                    },
+                                )
+                            })
+                            .collect(),
+                    );
                 }
-            } else {
-                exe.map_or(SelectionMode::Ask, SelectionMode::Exact)
-            };
-            request.executable_pattern = pattern;
-            request.name_template = template;
-            request.extraction = extraction;
-            request.cleanup_source = clean_source;
-            request.force =
-                !no_force && (force || config.as_ref().is_some_and(|cfg| cfg.extract.force));
 
-            request.bottles = bottles;
-            request.bottles_cli = bottles_cli;
-            request.bottles_use_install_path = explicit_install_path;
-            request.bottles_force = if force {
-                Some(true)
-            } else if no_force {
-                Some(false)
-            } else {
-                None
-            };
-
-            if let Some(config) = &config {
-                request.overrides = config.overrides.clone();
-                request.engine_rules = Some(
-                    config
-                        .overrides
-                        .iter()
-                        .map(|(name, rule)| {
-                            (
-                                name.clone(),
-                                rustybottles::metadata::engine::EngineRule {
-                                    search_files: rule.search_files.clone(),
-                                    search_recursive: rule.search_recursive,
-                                },
-                            )
-                        })
-                        .collect(),
-                );
-            }
-
-            let result = install_game(&request, &mut TerminalSelector)?;
-            println!("Installed to {}", result.root.display());
-            if let Some(executable) = result.executable {
-                println!("Executable: {}", executable.display());
+                let result = install_game(&request, &mut TerminalSelector)
+                    .with_context(|| format!("failed to install {}", archive.display()))?;
+                println!("Installed to {}", result.root.display());
+                if let Some(executable) = result.executable {
+                    println!("Executable: {}", executable.display());
+                }
             }
         }
     }
 
     Ok(())
+}
+
+fn expand_sources(inputs: &[PathBuf]) -> Result<Vec<PathBuf>> {
+    let mut sources = Vec::new();
+    let mut seen = std::collections::HashSet::new();
+
+    for input in inputs {
+        let matches = if input.exists() {
+            vec![input.clone()]
+        } else {
+            let raw = input
+                .to_str()
+                .context("source pattern is not valid UTF-8")?;
+            let expanded =
+                shellexpand::full(raw).with_context(|| format!("cannot expand source {raw}"))?;
+            let expanded_path = Path::new(expanded.as_ref());
+            if expanded_path.exists() {
+                vec![expanded_path.to_path_buf()]
+            } else {
+                let matches = glob::glob(&expanded)
+                    .with_context(|| format!("invalid source pattern: {raw}"))?
+                    .collect::<Result<Vec<_>, _>>()
+                    .with_context(|| format!("cannot read matches for {raw}"))?;
+                ensure!(!matches.is_empty(), "no sources match {raw}");
+                matches
+            }
+        };
+
+        for path in matches {
+            let canonical = std::fs::canonicalize(&path)
+                .with_context(|| format!("cannot resolve source {}", path.display()))?;
+            if seen.insert(canonical) {
+                sources.push(path);
+            }
+        }
+    }
+    Ok(sources)
 }
 
 fn load_config(explicit: Option<PathBuf>) -> Result<Option<rustybottles::config::Config>> {

@@ -6,6 +6,15 @@ Install a game into a new directory under the given parent:
 rustybottles install game.zip --install-path ~/Games
 ```
 
+Install multiple paths or quote a glob for the application to expand:
+
+```sh
+rustybottles install game1.zip game2.7z --install-path ~/Games
+rustybottles install '~/Downloads/*.zip' --install-path ~/Games
+```
+
+Each source is installed separately. Processing stops on the first failure; earlier successful installs remain in place. `--cleanup-source` applies to each successful install.
+
 Use `--list-executables` to see relative paths, `--exe PATH` to select one, or `--deep-copy` to keep the full extracted tree. `rustybottles install --help` lists the extraction and selection options.
 
 ## Bottles
