@@ -11,29 +11,66 @@ pub use install::InstallError;
 #[derive(Debug)]
 pub struct InstallRequest {
     pub archive: PathBuf,
-    pub target: PathBuf,
+    pub install_path: PathBuf,
     pub backend: ExtractionBackend,
     pub shallow: bool,
     pub selection: SelectionMode,
     pub executable_pattern: String,
-    pub extract_recursive: bool,
-    pub password: Option<String>,
+    pub extraction: ExtractionSettings,
+    pub cleanup_source: bool,
+    pub force: bool,
+    pub name_template: String,
     pub engine_rules: Option<std::collections::BTreeMap<String, metadata::engine::EngineRule>>,
 }
 
 impl InstallRequest {
-    pub fn new(archive: PathBuf, target: PathBuf) -> Self {
+    pub fn new(archive: PathBuf, install_path: PathBuf) -> Self {
         Self {
             archive,
-            target,
+            install_path,
             backend: ExtractionBackend::default(),
             shallow: true,
             selection: SelectionMode::Ask,
             executable_pattern: "*.exe".into(),
-            extract_recursive: true,
-            password: None,
+            extraction: ExtractionSettings::default(),
+            cleanup_source: false,
+            force: false,
+            name_template: "{game_name}".into(),
             engine_rules: None,
         }
+    }
+}
+
+#[derive(Clone)]
+pub struct ExtractionSettings {
+    pub recursive: bool,
+    pub until: config::ExtractUntil,
+    pub max_depth: usize,
+    pub all_branches: bool,
+    pub password: Option<String>,
+}
+
+impl Default for ExtractionSettings {
+    fn default() -> Self {
+        Self {
+            recursive: true,
+            until: config::ExtractUntil::NoArchives,
+            max_depth: 32,
+            all_branches: true,
+            password: None,
+        }
+    }
+}
+
+impl std::fmt::Debug for ExtractionSettings {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("ExtractionSettings")
+            .field("recursive", &self.recursive)
+            .field("until", &self.until)
+            .field("max_depth", &self.max_depth)
+            .field("all_branches", &self.all_branches)
+            .field("password", &self.password.as_ref().map(|_| "[redacted]"))
+            .finish()
     }
 }
 
@@ -42,6 +79,10 @@ pub enum SelectionMode {
     #[default]
     Ask,
     Exact(PathBuf),
+    Auto {
+        prefer_longest: bool,
+        ignore_common: bool,
+    },
 }
 
 pub trait ExecutableSelector {
@@ -62,21 +103,19 @@ pub fn install_game(
     install::install_game(request, selector)
 }
 
-/// List executable paths relative to the extracted archive root.
+/// List executable paths relative to the extracted source root.
 pub fn list_executables(
-    archive: &Path,
+    source: &Path,
     backend: ExtractionBackend,
 ) -> Result<Vec<PathBuf>, InstallError> {
-    install::list_executables(archive, backend, true, "*.exe", None)
+    install::list_executables(source, backend, &ExtractionSettings::default(), "*.exe")
 }
 
-/// List executables using the supplied extraction and discovery settings.
 pub fn list_executables_with_settings(
     source: &Path,
     backend: ExtractionBackend,
-    recursive: bool,
+    settings: &ExtractionSettings,
     pattern: &str,
-    password: Option<&str>,
 ) -> Result<Vec<PathBuf>, InstallError> {
-    install::list_executables(source, backend, recursive, pattern, password)
+    install::list_executables(source, backend, settings, pattern)
 }

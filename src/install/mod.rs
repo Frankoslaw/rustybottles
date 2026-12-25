@@ -15,6 +15,78 @@ pub(super) fn install_game(
     request: &InstallRequest,
     selector: &mut dyn ExecutableSelector,
 ) -> Result<InstallResult, InstallError> {
+    let source = std::fs::canonicalize(&request.archive)
+        .context("cannot resolve source")
+        .map_err(InstallError::Preparation)?;
+    if source.is_dir() {
+        let parent = request
+            .install_path
+            .parent()
+            .unwrap_or_else(|| Path::new("."));
+        let parent = std::fs::canonicalize(parent)
+            .context("cannot resolve installation parent")
+            .map_err(InstallError::Preparation)?;
+        if parent.starts_with(&source) {
+            return Err(InstallError::Preparation(anyhow::anyhow!(
+                "installation target cannot be inside the source directory"
+            )));
+        }
+    }
+
+    if request.force && std::fs::symlink_metadata(&request.install_path).is_ok() {
+        return replace_existing(request, selector);
+    }
+
+    run_install(request, selector)
+}
+
+fn replace_existing(
+    request: &InstallRequest,
+    selector: &mut dyn ExecutableSelector,
+) -> Result<InstallResult, InstallError> {
+    let parent = request
+        .install_path
+        .parent()
+        .unwrap_or_else(|| Path::new("."));
+    let backup = tempfile::Builder::new()
+        .prefix(".rustybottles-backup-")
+        .tempdir_in(parent)
+        .context("cannot create backup directory")
+        .map_err(InstallError::Preparation)?;
+    let backup_path = backup.path().join("previous-install");
+    std::fs::rename(&request.install_path, &backup_path)
+        .context("cannot move existing installation into backup")
+        .map_err(InstallError::Preparation)?;
+
+    match run_install(request, selector) {
+        Ok(result) => {
+            backup
+                .close()
+                .with_context(|| {
+                    format!(
+                        "installation completed at {}, but backup cleanup failed",
+                        result.root.display()
+                    )
+                })
+                .map_err(InstallError::Cleanup)?;
+            Ok(result)
+        }
+        Err(error) => {
+            let backup_dir = backup.keep();
+            Err(InstallError::Preparation(
+                anyhow::Error::new(error).context(format!(
+                    "replacement failed; previous installation preserved at {}",
+                    backup_dir.join("previous-install").display()
+                )),
+            ))
+        }
+    }
+}
+
+fn run_install(
+    request: &InstallRequest,
+    selector: &mut dyn ExecutableSelector,
+) -> Result<InstallResult, InstallError> {
     let staging = if request.shallow {
         Some(
             tempfile::tempdir()
@@ -28,10 +100,14 @@ pub(super) fn install_game(
     let extraction_target = staging
         .as_ref()
         .map(|dir| dir.path().join("extracted"))
-        .unwrap_or_else(|| request.target.clone());
+        .unwrap_or_else(|| request.install_path.clone());
 
     let mut context = metadata::MetadataContext::new(extraction_target.clone());
-    if let Some(name) = request.target.file_name().and_then(|value| value.to_str()) {
+    if let Some(name) = request
+        .install_path
+        .file_name()
+        .and_then(|value| value.to_str())
+    {
         context.values.insert(
             "game_folder_name".into(),
             metadata::MetadataValue::Text(name.to_owned()),
@@ -41,6 +117,9 @@ pub(super) fn install_game(
     context.executable_pattern = request.executable_pattern.clone();
     context.engine_rules = request.engine_rules.clone();
     context.stages.engine = context.engine_rules.is_some();
+    if request.shallow {
+        context.stages.name_template = Some(request.name_template.clone());
+    }
 
     if request.shallow {
         context.selection = Some(request.selection.clone());
@@ -51,8 +130,8 @@ pub(super) fn install_game(
         &mut context,
         prepared,
         request.backend,
-        request.extract_recursive,
-        request.password.as_deref(),
+        &request.extraction,
+        &request.executable_pattern,
     )
     .with_context(|| {
         if staging.is_some() {
@@ -74,6 +153,33 @@ pub(super) fn install_game(
             .map_err(InstallError::Cleanup)?;
     }
 
+    if request.cleanup_source {
+        let source = &request.archive;
+        let metadata = std::fs::symlink_metadata(source)
+            .with_context(|| {
+                format!(
+                    "installation completed at {}, but cannot inspect source {}",
+                    context.root().display(),
+                    source.display()
+                )
+            })
+            .map_err(InstallError::Cleanup)?;
+        let cleanup = if metadata.is_dir() {
+            std::fs::remove_dir_all(source)
+        } else {
+            std::fs::remove_file(source)
+        };
+        cleanup
+            .with_context(|| {
+                format!(
+                    "installation completed at {}, but cannot remove source {}",
+                    context.root().display(),
+                    source.display()
+                )
+            })
+            .map_err(InstallError::Cleanup)?;
+    }
+
     Ok(InstallResult {
         root: context.root().to_path_buf(),
         executable,
@@ -84,9 +190,8 @@ pub(super) fn install_game(
 pub(super) fn list_executables(
     source: &Path,
     backend: crate::ExtractionBackend,
-    recursive: bool,
+    settings: &crate::ExtractionSettings,
     pattern: &str,
-    password: Option<&str>,
 ) -> Result<Vec<PathBuf>, InstallError> {
     let staging = tempfile::tempdir()
         .context("cannot create temporary staging directory")
@@ -95,7 +200,7 @@ pub(super) fn list_executables(
     let target = staging.path().join("extracted");
     let mut context = metadata::MetadataContext::new(target.clone());
     let prepared = prepare::prepare(&mut context, source, &target)?;
-    extract::extract(&mut context, prepared, backend, recursive, password)
+    extract::extract(&mut context, prepared, backend, settings, pattern)
         .context("temporary extraction failed")
         .map_err(InstallError::Extraction)?;
     let candidates = metadata::executable::find_matching_executables(context.root(), pattern)

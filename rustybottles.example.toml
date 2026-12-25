@@ -1,32 +1,28 @@
 [app]
-workdir = "~/.rustybottles" 
-cleanup_workdir = true
-source_strategy = "copy"    # copy, move or none
-delete_original = false
+cleanup_source = false
 
 [extract]
 force = false
-password = "password"
+# password = "password"
 extract_recursive = true
-extract_until = "executable" # executable, noarchives, maxdepth
-# extract_all_branches=false: stop after first completed branch
-# extract_all_branches=true: collect every branch that meets extract_until
+extract_until = "noarchives" # executable, noarchives, maxdepth
+max_depth = 32
 extract_all_branches = true
 
-[executable]
-search_pattern = "*.exe"
-prefer_longest = true
-ignore_common = true
+[meta]
+executable_pattern = "*.exe"
+name_template = "{game_name} ({folder_name}) (managed)"
+prefer_longest = false
+ignore_common = false
 
 [bottles]
-force = true
 root = "~/.var/app/com.usebottles.bottles/data/bottles/bottles"
 bottle = "games-unsafe-rpgmaker"
 install_path = "drive_c/users/frankoslaw/Documents/games-unsafe-rpgmaker"
-create_shortcut = true
-shortcut_tmpl = "{game_name} ({folder_name}) (managed)"
-create_library = true
-library_tmpl = "{game_name} ({folder_name}) (managed)"
+shortcut_entry = true
+library_entry = true
+force = false
+rpgmaker_quirks = false
 
 [overrides.rpgmaker]
 search_files = ["www", "Game.rgss3a", "package.json", "manifest.json"]

@@ -4,19 +4,20 @@ use std::path::{Path, PathBuf};
 use anyhow::{Context, Result, ensure};
 use clap::{Parser, Subcommand, ValueEnum};
 use dialoguer::Select;
+use rustybottles::config::ExtractUntil;
 use rustybottles::{
     ExecutableSelector, ExtractionBackend, InstallRequest, SelectionMode, install_game,
     list_executables_with_settings,
 };
 
-#[derive(Debug, Parser)]
+#[derive(Parser)]
 #[command(version, about = "Extract applications into an installation directory")]
 struct Cli {
     #[command(subcommand)]
     command: Command,
 }
 
-#[derive(Debug, Subcommand)]
+#[derive(Subcommand)]
 enum Command {
     Install {
         /// Archive, directory, or individual file to install.
@@ -28,7 +29,59 @@ enum Command {
 
         /// Existing parent directory in which the game folder will be created.
         #[arg(long, required_unless_present = "list_executables")]
-        target: Option<PathBuf>,
+        install_path: Option<PathBuf>,
+
+        /// Delete the original source after successful installation.
+        #[arg(long)]
+        cleanup_source: bool,
+
+        /// Replace an existing installation, preserving it if the new install fails.
+        #[arg(long)]
+        force: bool,
+
+        /// Keep the original source even when configuration enables cleanup.
+        #[arg(long, conflicts_with = "cleanup_source")]
+        keep_source: bool,
+
+        /// Refuse to replace an existing installation even when configured to force.
+        #[arg(long, conflicts_with = "force")]
+        no_force: bool,
+
+        /// Password for encrypted archives (may be visible to local processes).
+        #[arg(long)]
+        password: Option<String>,
+
+        /// Disable extraction of nested archives.
+        #[arg(long)]
+        no_recursive: bool,
+
+        /// Enable nested extraction even when disabled in configuration.
+        #[arg(long, conflicts_with = "no_recursive")]
+        recursive: bool,
+
+        /// Stop extraction at executables, no archives, or the maximum depth.
+        #[arg(long, value_enum)]
+        extract_until: Option<ExtractUntil>,
+
+        /// Maximum nested archive depth.
+        #[arg(long)]
+        max_depth: Option<usize>,
+
+        /// Stop after the first completed branch.
+        #[arg(long)]
+        first_branch: bool,
+
+        /// Process all branches even when configuration requests only the first.
+        #[arg(long, conflicts_with = "first_branch")]
+        all_branches: bool,
+
+        /// Pattern for executable discovery.
+        #[arg(long)]
+        executable_pattern: Option<String>,
+
+        /// Template used to derive the game name metadata.
+        #[arg(long)]
+        name_template: Option<String>,
 
         /// List executable paths without installing.
         #[arg(long, conflicts_with = "exe")]
@@ -37,6 +90,18 @@ enum Command {
         /// Install the entire extracted archive instead of the selected executable's folder.
         #[arg(long, conflicts_with = "exe")]
         deep_copy: bool,
+
+        /// Automatically choose an executable using configured heuristics.
+        #[arg(long, conflicts_with_all = ["exe", "deep_copy"])]
+        auto: bool,
+
+        /// Prefer the longest executable name in automatic mode.
+        #[arg(long, requires = "auto")]
+        prefer_longest: bool,
+
+        /// Ignore common helper executables in automatic mode.
+        #[arg(long, requires = "auto")]
+        ignore_common: bool,
 
         /// Exact executable path relative to the extracted archive root.
         #[arg(long, value_name = "PATH")]
@@ -72,71 +137,122 @@ pub(super) fn run() -> Result<()> {
     match Cli::parse().command {
         Command::Install {
             archive,
-            target,
+            install_path,
             backend,
             config,
+            cleanup_source,
+            keep_source,
+            force,
+            no_force,
+            password,
+            no_recursive,
+            recursive,
+            extract_until,
+            max_depth,
+            first_branch,
+            all_branches,
+            executable_pattern,
+            name_template,
+            auto,
+            prefer_longest,
+            ignore_common,
             deep_copy,
             exe,
             list_executables: list,
         } => {
             let config = load_config(config)?;
 
+            let mut extraction = rustybottles::ExtractionSettings::default();
+            let mut pattern = "*.exe".to_owned();
+            let mut template = "{game_name}".to_owned();
+            let mut clean_source = cleanup_source;
+
+            if let Some(config) = &config {
+                extraction.recursive = config.extract.extract_recursive;
+                extraction.until = config.extract.extract_until;
+                extraction.max_depth = config.extract.max_depth;
+                extraction.all_branches = config.extract.extract_all_branches;
+                extraction.password = config.extract.password.clone();
+                pattern.clone_from(&config.meta.executable_pattern);
+                template.clone_from(&config.meta.name_template);
+                clean_source |= config.app.cleanup_source;
+            }
+            if no_recursive {
+                extraction.recursive = false;
+            } else if recursive {
+                extraction.recursive = true;
+            }
+            if let Some(until) = extract_until {
+                extraction.until = until;
+            }
+            if let Some(depth) = max_depth {
+                extraction.max_depth = depth;
+            }
+            if first_branch {
+                extraction.all_branches = false;
+            } else if all_branches {
+                extraction.all_branches = true;
+            }
+            if keep_source {
+                clean_source = false;
+            }
+            if let Some(password) = password {
+                extraction.password = Some(password);
+            }
+            if let Some(value) = executable_pattern {
+                pattern = value;
+            }
+            if let Some(value) = name_template {
+                template = value;
+            }
+
             if list {
-                let recursive = config
-                    .as_ref()
-                    .and_then(|cfg| cfg.extract.as_ref())
-                    .is_none_or(|cfg| cfg.extract_recursive);
-                let pattern = config
-                    .as_ref()
-                    .and_then(|cfg| cfg.executable.as_ref())
-                    .map_or("*.exe", |cfg| cfg.search_pattern.as_str());
-                for path in list_executables_with_settings(
-                    &archive,
-                    backend.into(),
-                    recursive,
-                    pattern,
-                    config
-                        .as_ref()
-                        .and_then(|cfg| cfg.extract.as_ref())
-                        .and_then(|cfg| cfg.password.as_deref()),
-                )? {
+                for path in
+                    list_executables_with_settings(&archive, backend.into(), &extraction, &pattern)?
+                {
                     println!("{}", path.display());
                 }
                 return Ok(());
             }
 
-            let parent = target.context("--target is required for installation")?;
-            let target = parent.join(source_directory_name(&archive)?);
-
-            let mut request = InstallRequest::new(archive, target);
+            let parent = install_path.context("--install-path is required for installation")?;
+            let install_path = parent.join(source_directory_name(&archive)?);
+            let mut request = InstallRequest::new(archive, install_path);
             request.backend = backend.into();
             request.shallow = !deep_copy;
-            request.selection = exe.map_or(SelectionMode::Ask, SelectionMode::Exact);
+            request.selection = if auto {
+                SelectionMode::Auto {
+                    prefer_longest: prefer_longest
+                        || config.as_ref().is_some_and(|cfg| cfg.meta.prefer_longest),
+                    ignore_common: ignore_common
+                        || config.as_ref().is_some_and(|cfg| cfg.meta.ignore_common),
+                }
+            } else {
+                exe.map_or(SelectionMode::Ask, SelectionMode::Exact)
+            };
+            request.executable_pattern = pattern;
+            request.name_template = template;
+            request.extraction = extraction;
+            request.cleanup_source = clean_source;
+            request.force =
+                !no_force && (force || config.as_ref().is_some_and(|cfg| cfg.extract.force));
 
             if let Some(config) = &config {
-                if let Some(settings) = &config.executable {
-                    request.executable_pattern = settings.search_pattern.clone();
-                }
-                if let Some(settings) = &config.extract {
-                    request.extract_recursive = settings.extract_recursive;
-                    request.password = settings.password.clone();
-                }
-                if let Some(overrides) = &config.overrides {
-                    request.engine_rules = Some(
-                        overrides
-                            .iter()
-                            .map(|(name, rule)| {
-                                (
-                                    name.clone(),
-                                    rustybottles::metadata::engine::EngineRule {
-                                        search_files: rule.search_files.clone(),
-                                        search_recursive: rule.search_recursive,
-                                    },
-                                )
-                            })
-                            .collect(),
-                    );
-                }
+                request.engine_rules = Some(
+                    config
+                        .overrides
+                        .iter()
+                        .map(|(name, rule)| {
+                            (
+                                name.clone(),
+                                rustybottles::metadata::engine::EngineRule {
+                                    search_files: rule.search_files.clone(),
+                                    search_recursive: rule.search_recursive,
+                                },
+                            )
+                        })
+                        .collect(),
+                );
             }
 
             let result = install_game(&request, &mut TerminalSelector)?;
@@ -167,10 +283,6 @@ fn load_config(explicit: Option<PathBuf>) -> Result<Option<rustybottles::config:
         return Ok(None);
     };
     let config = rustybottles::config::Config::load(&path)?;
-    eprintln!(
-        "Loaded config {}; legacy workdir, deletion, automatic selection, extraction branching, force, and Bottles settings are not applied",
-        path.display()
-    );
     Ok(Some(config))
 }
 

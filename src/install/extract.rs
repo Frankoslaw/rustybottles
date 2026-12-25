@@ -11,14 +11,14 @@ pub(super) fn extract(
     context: &mut metadata::MetadataContext,
     source: Source,
     backend: crate::ExtractionBackend,
-    recursive: bool,
-    password: Option<&str>,
+    settings: &crate::ExtractionSettings,
+    pattern: &str,
 ) -> Result<()> {
     let root = context.root();
 
-    extract_source(&source, root, backend, password)?;
-    if recursive {
-        archive::extract_nested(root, backend, password)?;
+    extract_source(&source, root, backend, settings.password.as_deref())?;
+    if settings.recursive {
+        archive::extract_nested(root, backend, settings, pattern)?;
     }
 
     Ok(())

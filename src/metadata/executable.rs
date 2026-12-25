@@ -66,6 +66,51 @@ fn select_executable(
             );
             Ok(path.clone())
         }
+        SelectionMode::Auto {
+            prefer_longest,
+            ignore_common,
+        } => {
+            let filtered: Vec<_> = candidates
+                .iter()
+                .filter(|path| {
+                    let name = path
+                        .file_name()
+                        .unwrap_or_default()
+                        .to_string_lossy()
+                        .to_lowercase();
+                    !ignore_common
+                        || !["notification", "crash", "error", "helper"]
+                            .iter()
+                            .any(|part| name.contains(part))
+                })
+                .collect();
+            let options: Vec<_> = if filtered.is_empty() {
+                candidates.iter().collect()
+            } else {
+                filtered
+            };
+            if options.is_empty() {
+                bail!("no executables found in archive");
+            }
+            if options.len() == 1 {
+                return Ok(options[0].clone());
+            }
+            if *prefer_longest {
+                let max = options
+                    .iter()
+                    .map(|path| path.file_name().map_or(0, |name| name.len()))
+                    .max()
+                    .unwrap_or(0);
+                let longest: Vec<_> = options
+                    .into_iter()
+                    .filter(|path| path.file_name().map_or(0, |name| name.len()) == max)
+                    .collect();
+                if longest.len() == 1 {
+                    return Ok(longest[0].clone());
+                }
+            }
+            bail!("automatic executable selection is ambiguous; use --exe")
+        }
         SelectionMode::Ask => match candidates.len() {
             0 => bail!("no executables found in archive"),
             1 => Ok(candidates[0].clone()),

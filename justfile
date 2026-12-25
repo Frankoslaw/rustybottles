@@ -41,4 +41,4 @@ demo-install: build-nested-test
     #!/usr/bin/env sh
     set -eu
     demo_parent="$(mktemp -d .local-test/installs/demo-XXXXXX)"
-    cargo run -- install .local-test/nested-archives.tar.gz --target "$demo_parent"
+    cargo run -- install .local-test/nested-archives.tar.gz --install-path "$demo_parent"

@@ -7,7 +7,7 @@ use std::fs::{self, File};
 use std::io::Read;
 use std::path::{Path, PathBuf};
 
-use anyhow::{Context, Result, bail};
+use anyhow::{Context, Result};
 
 #[derive(Debug, Default, Clone, Copy)]
 pub enum ExtractionBackend {
@@ -59,46 +59,33 @@ pub(crate) fn detect_format(source: &Path) -> Result<Option<ArchiveFormat>> {
 pub(crate) fn extract_nested(
     root: &Path,
     backend: ExtractionBackend,
-    password: Option<&str>,
+    settings: &crate::ExtractionSettings,
+    executable_pattern: &str,
 ) -> Result<()> {
-    const MAX_ARCHIVE_DEPTH: usize = 32;
-    let mut pending = vec![(PathBuf::from(root), 0)];
+    use crate::config::ExtractUntil;
+    let pattern = glob::Pattern::new(executable_pattern).context("invalid executable pattern")?;
+    enum Task {
+        Directory(PathBuf, usize),
+        Archive(PathBuf, ArchiveFormat, usize),
+    }
 
-    while let Some((directory, depth)) = pending.pop() {
-        let entries = fs::read_dir(&directory)
-            .with_context(|| format!("cannot read {}", directory.display()))?;
-
-        for entry in entries {
-            let entry = entry?;
-            let path = entry.path();
-            let kind = entry.file_type()?;
-
-            if kind.is_dir() {
-                pending.push((path, depth));
-            } else if kind.is_file() {
-                let Some(format) = detect_format(&path)? else {
-                    continue;
-                };
-
-                if depth >= MAX_ARCHIVE_DEPTH {
-                    bail!(
-                        "nested archive depth exceeds {MAX_ARCHIVE_DEPTH}: {}",
-                        path.display()
-                    );
-                }
-
+    let mut pending = vec![Task::Directory(root.to_path_buf(), 0)];
+    while let Some(task) = pending.pop() {
+        let (directory, depth) = match task {
+            Task::Directory(path, depth) => (path, depth),
+            Task::Archive(path, format, depth) => {
+                let directory = path.parent().context("nested archive has no parent")?;
                 let target = match format {
-                    ArchiveFormat::Rar => {
-                        directory.join(Path::new(&entry.file_name()).with_extension(""))
-                    }
+                    ArchiveFormat::Rar => directory
+                        .join(path.file_name().context("archive has no name")?)
+                        .with_extension(""),
                     ArchiveFormat::TarGzip => {
-                        let name = entry.file_name();
-                        let path = Path::new(&name);
-                        if path
+                        let name = Path::new(path.file_name().context("archive has no name")?);
+                        if name
                             .extension()
                             .is_some_and(|ext| ext.eq_ignore_ascii_case("gz"))
                         {
-                            let stem = path.with_extension("");
+                            let stem = name.with_extension("");
                             if stem
                                 .extension()
                                 .is_some_and(|ext| ext.eq_ignore_ascii_case("tar"))
@@ -108,25 +95,70 @@ pub(crate) fn extract_nested(
                                 directory.join(stem)
                             }
                         } else {
-                            directory.join(path.with_extension(""))
+                            directory.join(name.with_extension(""))
                         }
                     }
                 };
                 fs::create_dir(&target).with_context(|| {
                     format!("cannot create nested archive target {}", target.display())
                 })?;
-
-                extract(&path, &target, backend, format, password)
-                    .with_context(|| format!("cannot extract nested archive {}", path.display()))?;
+                extract(
+                    &path,
+                    &target,
+                    backend,
+                    format,
+                    settings.password.as_deref(),
+                )
+                .with_context(|| format!("cannot extract nested archive {}", path.display()))?;
                 fs::remove_file(&path).with_context(|| {
                     format!("cannot remove extracted archive {}", path.display())
                 })?;
+                (target, depth + 1)
+            }
+        };
 
-                pending.push((target, depth + 1));
+        let mut entries = fs::read_dir(&directory)
+            .with_context(|| format!("cannot read {}", directory.display()))?
+            .collect::<std::io::Result<Vec<_>>>()?;
+        entries.sort_by_key(|entry| entry.file_name());
+
+        let mut children = Vec::new();
+        let mut has_executable = false;
+        for entry in entries {
+            let path = entry.path();
+            let kind = entry.file_type()?;
+            if kind.is_dir() {
+                children.push(Task::Directory(path, depth));
+            } else if kind.is_file() {
+                if entry.file_name().to_str().is_some_and(|name| {
+                    pattern.matches_with(
+                        name,
+                        glob::MatchOptions {
+                            case_sensitive: false,
+                            ..Default::default()
+                        },
+                    )
+                }) {
+                    has_executable = true;
+                }
+                if depth < settings.max_depth
+                    && let Some(format) = detect_format(&path)?
+                {
+                    children.push(Task::Archive(path, format, depth));
+                }
             }
         }
-    }
 
+        if (settings.until == ExtractUntil::Executable && has_executable) || children.is_empty() {
+            if !settings.all_branches {
+                break;
+            }
+            continue;
+        }
+
+        children.reverse();
+        pending.extend(children);
+    }
     Ok(())
 }
 

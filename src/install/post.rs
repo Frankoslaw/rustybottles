@@ -38,30 +38,30 @@ pub(super) fn post_install(
         .and_then(|path| path.file_name())
         .map(|name| name.to_os_string());
 
-    fs::create_dir(&request.target)
+    fs::create_dir(&request.install_path)
         .with_context(|| {
             format!(
                 "cannot create target {}; it must not exist and its parent must exist",
-                request.target.display()
+                request.install_path.display()
             )
         })
         .map_err(InstallError::Copy)?;
 
     let options = CopyOptions::new().content_only(true);
-    copy(source_dir, &request.target, &options)
+    copy(source_dir, &request.install_path, &options)
         .with_context(|| {
             format!(
                 "copy failed; partial installation may remain at {}",
-                request.target.display()
+                request.install_path.display()
             )
         })
         .map_err(InstallError::Copy)?;
 
-    let root = fs::canonicalize(&request.target)
+    let root = fs::canonicalize(&request.install_path)
         .with_context(|| {
             format!(
                 "cannot resolve installation target {}",
-                request.target.display()
+                request.install_path.display()
             )
         })
         .map_err(InstallError::Copy)?;
