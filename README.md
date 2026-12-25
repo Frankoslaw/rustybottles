@@ -17,6 +17,8 @@ Each source is installed separately. Failed sources are reported and processing 
 
 Use `--list-executables` to see relative paths, repeat `--exe PATH` to select specific executables, or `--deep-copy` to keep the full extracted tree. When multiple executables are found, select one or more with space and confirm with Enter. Each selection is installed separately; multiple selections use their executable names as destination folder names, adding a numeric suffix when names repeat. If a later installation fails, earlier installations remain and the source is preserved. `rustybottles install --help` lists the extraction and selection options.
 
+Temporary extraction is normally staged next to the source and removed afterward. If that location is unavailable, the system temporary directory is used. Set `TMPDIR` to choose another temporary location; allow space for both nested archives and their extracted contents.
+
 ## Installation and shell completions
 
 Build and install the release binary with `just install`. It installs to `~/.local/bin` by default; set `INSTALL_DIR` to choose another directory. Use `just uninstall` to remove it.

@@ -11,6 +11,24 @@ pub use error::InstallError;
 
 use crate::{ExecutableSelector, InstallRequest, InstallResult, metadata};
 
+fn staging_directory(source: &Path) -> Result<tempfile::TempDir> {
+    let temp_override = std::env::var_os("TMPDIR").filter(|value| !value.is_empty());
+    if temp_override.is_none()
+        && let Ok(source) = std::fs::canonicalize(source)
+        && let Some(parent) = source.parent()
+        && let Ok(staging) = tempfile::Builder::new()
+            .prefix(".rustybottles-staging-")
+            .tempdir_in(parent)
+    {
+        return Ok(staging);
+    }
+
+    tempfile::Builder::new()
+        .prefix("rustybottles-staging-")
+        .tempdir()
+        .context("cannot create temporary staging directory")
+}
+
 pub(super) fn install_game(
     request: &InstallRequest,
     selector: &mut dyn ExecutableSelector,
@@ -92,11 +110,7 @@ fn run_install(
     selector: &mut dyn ExecutableSelector,
 ) -> Result<InstallResult, InstallError> {
     let staging = if request.shallow || request.bottles.is_some() {
-        Some(
-            tempfile::tempdir()
-                .context("cannot create temporary staging directory")
-                .map_err(InstallError::Preparation)?,
-        )
+        Some(staging_directory(&request.archive).map_err(InstallError::Preparation)?)
     } else {
         None
     };
@@ -259,9 +273,7 @@ pub(super) fn list_executables(
     settings: &crate::ExtractionSettings,
     pattern: &str,
 ) -> Result<Vec<PathBuf>, InstallError> {
-    let staging = tempfile::tempdir()
-        .context("cannot create temporary staging directory")
-        .map_err(InstallError::Preparation)?;
+    let staging = staging_directory(source).map_err(InstallError::Preparation)?;
 
     let target = staging.path().join("extracted");
     let mut context = metadata::MetadataContext::new(target.clone());
@@ -278,4 +290,30 @@ pub(super) fn list_executables(
         .map_err(InstallError::Cleanup)?;
 
     Ok(candidates)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn staging_uses_source_parent_or_explicit_tmpdir_and_cleans_up() {
+        let fixture = tempfile::tempdir().unwrap();
+        let source = fixture.path().join("game");
+        std::fs::create_dir(&source).unwrap();
+        let staging = staging_directory(&source).unwrap();
+        let path = staging.path().to_path_buf();
+        let expected = if std::env::var_os("TMPDIR").is_some_and(|value| !value.is_empty()) {
+            std::env::temp_dir()
+        } else {
+            fixture.path().to_path_buf()
+        };
+        assert_eq!(
+            path.parent().unwrap().canonicalize().unwrap(),
+            expected.canonicalize().unwrap()
+        );
+        assert!(!path.starts_with(&source));
+        drop(staging);
+        assert!(!path.exists());
+    }
 }
