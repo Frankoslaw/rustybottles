@@ -18,6 +18,7 @@ pub struct InstallRequest {
     pub shallow: bool,
     pub selection: SelectionMode,
     pub bottle_selection: BottleSelectionMode,
+    pub bottle_preview: bool,
     pub executable_pattern: String,
     pub extraction: ExtractionSettings,
     pub cleanup_source: bool,
@@ -42,6 +43,7 @@ impl InstallRequest {
             shallow: true,
             selection: SelectionMode::Ask,
             bottle_selection: BottleSelectionMode::Ask,
+            bottle_preview: true,
             executable_pattern: "*.exe".into(),
             extraction: ExtractionSettings::default(),
             cleanup_source: false,
@@ -112,6 +114,10 @@ pub enum BottleSelectionMode {
 
 pub trait ExecutableSelector {
     fn select(&mut self, candidates: &[PathBuf]) -> anyhow::Result<Vec<usize>>;
+
+    fn preview_executable(&mut self, _root: &Path, _executable: &Path) -> anyhow::Result<()> {
+        Ok(())
+    }
 
     fn select_bottle(&mut self, _candidates: &[String]) -> anyhow::Result<usize> {
         anyhow::bail!("interactive bottle selection is unavailable")

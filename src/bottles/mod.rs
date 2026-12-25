@@ -17,6 +17,7 @@ pub fn select_bottle(
     settings: &BottlesSettings,
     mode: &crate::BottleSelectionMode,
     selector: &mut dyn crate::ExecutableSelector,
+    preview: Option<(&Path, &Path)>,
 ) -> Result<String> {
     let selected = match mode {
         crate::BottleSelectionMode::Auto => {
@@ -51,6 +52,9 @@ pub fn select_bottle(
             let index = if bottles.len() == 1 {
                 0
             } else {
+                if let Some((root, executable)) = preview {
+                    selector.preview_executable(root, executable)?;
+                }
                 selector.select_bottle(&bottles)?
             };
             bottles

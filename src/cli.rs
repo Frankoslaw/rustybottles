@@ -4,7 +4,10 @@ use std::path::{Path, PathBuf};
 use anyhow::{Context, Result, ensure};
 use clap::{CommandFactory, Parser, Subcommand, ValueEnum, ValueHint};
 use clap_complete::{Shell, generate};
-use dialoguer::{MultiSelect, Select};
+use dialoguer::{
+    MultiSelect, Select,
+    console::{Key, Term},
+};
 use rustybottles::config::ExtractUntil;
 use rustybottles::{
     BottleSelectionMode, ExecutableSelector, ExtractionBackend, InstallRequest, SelectionMode,
@@ -52,6 +55,10 @@ enum Command {
         /// Automatically use the bottle resolved from configuration and overrides.
         #[arg(long, conflicts_with = "bottle")]
         bottle_auto: bool,
+
+        /// Skip the file preview before interactive bottle selection.
+        #[arg(long)]
+        no_bottle_preview: bool,
 
         /// Directory containing the Bottles bottles.
         #[arg(long)]
@@ -209,6 +216,7 @@ pub(super) fn run() -> Result<()> {
             no_bottles,
             bottle,
             bottle_auto,
+            no_bottle_preview,
             bottles_root,
             bottles_install_path,
             shortcut_entry,
@@ -379,6 +387,7 @@ pub(super) fn run() -> Result<()> {
                 };
                 let mut request = InstallRequest::new(archive.clone(), destination);
                 request.backend = backend.into();
+                request.bottle_preview = !no_bottle_preview;
                 request.shallow = !deep_copy;
                 request.selection = if auto {
                     SelectionMode::Auto {
@@ -578,6 +587,52 @@ impl ExecutableSelector for TerminalSelector {
             .context("selection cancelled")?;
         ensure!(!selected.is_empty(), "no executables selected");
         Ok(selected)
+    }
+
+    fn preview_executable(&mut self, root: &Path, executable: &Path) -> Result<()> {
+        ensure!(
+            io::stdin().is_terminal(),
+            "interactive bottle selection requires a terminal; pass --bottle or --bottle-auto"
+        );
+        let parent = executable.parent().context("executable has no parent")?;
+        let directory = root.join(parent);
+        let mut entries = std::fs::read_dir(&directory)
+            .with_context(|| format!("cannot read {}", directory.display()))?
+            .collect::<std::io::Result<Vec<_>>>()?;
+        entries.sort_by_key(|entry| entry.file_name());
+
+        let term = Term::stderr();
+        term.write_line(&format!("\nExecutable: {}", executable.display()))?;
+        let folder = if parent.as_os_str().is_empty() {
+            ".".to_owned()
+        } else {
+            parent.display().to_string()
+        };
+        term.write_line(&format!("{folder}/"))?;
+        let count = entries.len();
+        for (index, entry) in entries.into_iter().enumerate() {
+            let branch = if index + 1 == count {
+                "└──"
+            } else {
+                "├──"
+            };
+            let suffix = if entry.file_type()?.is_dir() { "/" } else { "" };
+            term.write_line(&format!(
+                "{branch} {}{suffix}",
+                entry.file_name().to_string_lossy()
+            ))?;
+        }
+        term.write_line("Press Space or Enter to choose a bottle (Esc to cancel).")?;
+        loop {
+            match term
+                .read_key()
+                .context("cannot read preview confirmation")?
+            {
+                Key::Enter | Key::Char(' ') => return Ok(()),
+                Key::Escape | Key::CtrlC => anyhow::bail!("bottle selection cancelled"),
+                _ => {}
+            }
+        }
     }
 
     fn select_bottle(&mut self, candidates: &[String]) -> Result<usize> {

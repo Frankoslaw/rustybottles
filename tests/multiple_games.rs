@@ -183,3 +183,62 @@ bottle = "unity"
     assert!(bottles.join("unity/drive_c/games/one/one.exe").is_file());
     assert!(bottles.join("default/drive_c/games/two/two.exe").is_file());
 }
+
+#[test]
+fn previews_each_executable_before_asking_for_a_bottle() {
+    struct RecordingSelector(Vec<String>);
+    impl ExecutableSelector for RecordingSelector {
+        fn select(&mut self, _: &[PathBuf]) -> anyhow::Result<Vec<usize>> {
+            Ok(vec![0, 1])
+        }
+        fn preview_executable(
+            &mut self,
+            root: &std::path::Path,
+            executable: &std::path::Path,
+        ) -> anyhow::Result<()> {
+            assert!(root.join(executable).is_file());
+            self.0.push(format!("preview:{}", executable.display()));
+            Ok(())
+        }
+        fn select_bottle(&mut self, _: &[String]) -> anyhow::Result<usize> {
+            self.0.push("bottle".into());
+            Ok(0)
+        }
+    }
+
+    let temp = tempfile::tempdir().unwrap();
+    let source = temp.path().join("source");
+    let bottles = temp.path().join("bottles");
+    fs::create_dir(&source).unwrap();
+    fs::write(source.join("first.exe"), "first").unwrap();
+    fs::write(source.join("second.exe"), "second").unwrap();
+    fs::create_dir_all(bottles.join("alpha")).unwrap();
+    fs::create_dir_all(bottles.join("beta")).unwrap();
+    let mut request = InstallRequest::new(source, "game".into());
+    request.bottles = Some(rustybottles::config::BottlesSettings {
+        root: bottles,
+        bottle: "alpha".into(),
+        install_path: Some("drive_c/games".into()),
+        shortcut_entry: false,
+        library_entry: false,
+        force: false,
+        rpgmaker_quirks: false,
+    });
+    let mut selector = RecordingSelector(Vec::new());
+    install_game(&request, &mut selector).unwrap();
+    assert_eq!(
+        selector.0,
+        [
+            "preview:first.exe",
+            "bottle",
+            "preview:second.exe",
+            "bottle"
+        ]
+    );
+
+    request.bottle_preview = false;
+    request.force = true;
+    selector.0.clear();
+    install_game(&request, &mut selector).unwrap();
+    assert_eq!(selector.0, ["bottle", "bottle"]);
+}

@@ -19,16 +19,6 @@ pub(super) fn post_install(
         settings.force = force;
     }
 
-    if let Some(settings) = &mut metadata.bottles {
-        settings.bottle =
-            crate::bottles::select_bottle(settings, &request.bottle_selection, selector)
-                .map_err(InstallError::Bottles)?;
-    }
-
-    if !request.shallow && metadata.bottles.is_none() {
-        return Ok(None);
-    }
-
     let selected = match metadata.values.get("executable") {
         Some(metadata::MetadataValue::Path(path)) => Some(path.clone()),
         Some(_) => {
@@ -38,6 +28,20 @@ pub(super) fn post_install(
         }
         None => None,
     };
+    let preview_root = metadata.root().to_path_buf();
+    let preview = selected
+        .as_deref()
+        .filter(|_| request.bottle_preview)
+        .map(|path| (preview_root.as_path(), path));
+    if let Some(settings) = &mut metadata.bottles {
+        settings.bottle =
+            crate::bottles::select_bottle(settings, &request.bottle_selection, selector, preview)
+                .map_err(InstallError::Bottles)?;
+    }
+
+    if !request.shallow && metadata.bottles.is_none() {
+        return Ok(None);
+    }
     if metadata
         .bottles
         .as_ref()
