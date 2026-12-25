@@ -225,11 +225,9 @@ fn create_icon(source: &IconSource, root: &Path, destination: &Path) -> Result<(
         }
         IconSource::Executable(path) => {
             let temp = tempfile::tempdir()?;
-            let ico = temp.path().join("icon.ico");
             let status = Command::new("wrestool")
-                .args(["-x", "--output"])
-                .arg(&ico)
-                .args(["-o", "1"])
+                .args(["--extract", "--type=14", "--output"])
+                .arg(temp.path())
                 .arg(root.join(path))
                 .status()
                 .map_err(|error| {
@@ -240,7 +238,33 @@ fn create_icon(source: &IconSource, root: &Path, destination: &Path) -> Result<(
                     }
                 })?;
             ensure!(status.success(), "wrestool failed to extract icon");
-            image::open(ico)?.save(destination)?;
+
+            let mut icons = fs::read_dir(temp.path())?
+                .filter_map(|entry| entry.ok().map(|entry| entry.path()))
+                .filter(|path| {
+                    path.extension()
+                        .is_some_and(|ext| ext.eq_ignore_ascii_case("ico"))
+                })
+                .collect::<Vec<_>>();
+            icons.sort();
+            let ico = icons.first().context("no executable icon found")?;
+
+            let status = Command::new("icotool")
+                .args(["--extract", "--index=1", "--output"])
+                .arg(destination)
+                .arg(ico)
+                .status()
+                .map_err(|error| {
+                    if error.kind() == std::io::ErrorKind::NotFound {
+                        anyhow::anyhow!("icotool is not installed or not on PATH; executable icon conversion is unavailable")
+                    } else {
+                        anyhow::Error::new(error).context("cannot run icotool")
+                    }
+                })?;
+            ensure!(
+                status.success() && destination.is_file(),
+                "icotool failed to convert icon"
+            );
         }
     }
     Ok(())

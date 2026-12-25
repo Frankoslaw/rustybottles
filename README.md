@@ -14,4 +14,4 @@ Configure `[bottles]` and optional engine overrides as shown in `rustybottles.ex
 
 Use `--bottles-root`, `--bottle`, and `--bottles-install-path` to configure the destination from the CLI. `--no-bottles` disables a configured integration. The `--shortcut-entry`, `--no-shortcut-entry`, `--library-entry`, `--no-library-entry`, `--rpgmaker-quirks`, and `--no-rpgmaker-quirks` flags override the resolved settings.
 
-Executable icon extraction for library entries uses `wrestool`. If it is unavailable or extraction fails, the installer warns and continues registration. Close Bottles while installing: each metadata file is replaced atomically, but updates to multiple Bottles files are not a single transaction.
+Executable icon extraction for library entries uses `wrestool` and `icotool` from icoutils. If either is unavailable or extraction fails, the installer warns and continues registration. Close Bottles while installing: each metadata file is replaced atomically, but updates to multiple Bottles files are not a single transaction.

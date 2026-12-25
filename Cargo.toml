@@ -29,4 +29,3 @@ toml = "1"
 shellexpand = "3"
 serde_yaml = "0.9.34"
 uuid = { version = "1", features = ["v4"] }
-image = { version = "0.25", default-features = false, features = ["ico", "png"] }
