@@ -6,7 +6,7 @@ use rustybottles::{ExecutableSelector, ExtractionBackend, InstallRequest, instal
 
 struct Selector;
 impl ExecutableSelector for Selector {
-    fn select(&mut self, _: &[PathBuf]) -> anyhow::Result<usize> {
+    fn select(&mut self, _: &[PathBuf]) -> anyhow::Result<Vec<usize>> {
         anyhow::bail!("selection should not be needed")
     }
 }
@@ -52,7 +52,7 @@ fn extracts_encrypted_zip_and_sevenzip_with_available_backends() {
 
             let result = install_game(&request, &mut Selector).unwrap();
             assert_eq!(
-                fs::read_to_string(result.root.join("game.exe")).unwrap(),
+                fs::read_to_string(result.installations[0].root.join("game.exe")).unwrap(),
                 "fixture"
             );
         }

@@ -48,11 +48,11 @@ pub fn find_matching_executables(root: &Path, pattern: &str) -> Result<Vec<PathB
     Ok(found)
 }
 
-fn select_executable(
+pub fn select_executables(
     candidates: &[PathBuf],
     mode: &SelectionMode,
     selector: &mut dyn ExecutableSelector,
-) -> Result<PathBuf> {
+) -> Result<Vec<PathBuf>> {
     match mode {
         SelectionMode::Exact(path) => {
             ensure!(
@@ -64,7 +64,29 @@ fn select_executable(
                 "executable not found in archive: {}",
                 path.display()
             );
-            Ok(path.clone())
+            Ok(vec![path.clone()])
+        }
+        SelectionMode::ExactMultiple(paths) => {
+            ensure!(!paths.is_empty(), "no executables selected");
+            let mut selected = Vec::new();
+            for path in paths {
+                ensure!(
+                    path.components().all(|c| matches!(c, Component::Normal(_))),
+                    "executable must be a relative path within the archive"
+                );
+                ensure!(
+                    candidates.contains(path),
+                    "executable not found in archive: {}",
+                    path.display()
+                );
+                ensure!(
+                    !selected.contains(path),
+                    "executable selected more than once: {}",
+                    path.display()
+                );
+                selected.push(path.clone());
+            }
+            Ok(selected)
         }
         SelectionMode::Auto {
             prefer_longest,
@@ -93,7 +115,7 @@ fn select_executable(
                 bail!("no executables found in archive");
             }
             if options.len() == 1 {
-                return Ok(options[0].clone());
+                return Ok(vec![options[0].clone()]);
             }
             if *prefer_longest {
                 let max = options
@@ -106,22 +128,29 @@ fn select_executable(
                     .filter(|path| path.file_name().map_or(0, |name| name.len()) == max)
                     .collect();
                 if longest.len() == 1 {
-                    return Ok(longest[0].clone());
+                    return Ok(vec![longest[0].clone()]);
                 }
             }
             bail!("automatic executable selection is ambiguous; use --exe")
         }
-        SelectionMode::Ask => match candidates.len() {
-            0 => bail!("no executables found in archive"),
-            1 => Ok(candidates[0].clone()),
-            _ => {
-                let index = selector.select(candidates)?;
-                candidates
+        SelectionMode::Ask if candidates.is_empty() => Ok(Vec::new()),
+        SelectionMode::Ask if candidates.len() == 1 => Ok(vec![candidates[0].clone()]),
+        SelectionMode::Ask => {
+            let indexes = selector.select(candidates)?;
+            ensure!(!indexes.is_empty(), "no executables selected");
+            let mut selected = Vec::new();
+            for index in indexes {
+                let path = candidates
                     .get(index)
-                    .cloned()
-                    .context("selector returned an invalid index")
+                    .context("selector returned an invalid index")?;
+                ensure!(
+                    !selected.contains(path),
+                    "selector returned a duplicate executable"
+                );
+                selected.push(path.clone());
             }
-        },
+            Ok(selected)
+        }
     }
 }
 
@@ -136,7 +165,12 @@ pub fn run(
         return Ok(());
     }
 
-    let selected = select_executable(&candidates, mode, selector)?;
+    let selected = select_executables(&candidates, mode, selector)?;
+    ensure!(
+        selected.len() == 1,
+        "metadata stage requires one executable"
+    );
+    let selected = selected.into_iter().next().unwrap();
     let exe_name = selected
         .file_stem()
         .and_then(|value| value.to_str())

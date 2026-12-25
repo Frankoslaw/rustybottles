@@ -3,11 +3,11 @@ use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result, ensure};
 use clap::{Parser, Subcommand, ValueEnum};
-use dialoguer::Select;
+use dialoguer::{MultiSelect, Select};
 use rustybottles::config::ExtractUntil;
 use rustybottles::{
-    ExecutableSelector, ExtractionBackend, InstallRequest, SelectionMode, install_game,
-    list_executables_with_settings,
+    BottleSelectionMode, ExecutableSelector, ExtractionBackend, InstallRequest, SelectionMode,
+    install_game, list_executables_with_settings,
 };
 
 #[derive(Parser)]
@@ -33,12 +33,16 @@ enum Command {
         install_path: Option<PathBuf>,
 
         /// Disable Bottles integration from configuration.
-        #[arg(long, conflicts_with_all = ["bottle", "bottles_root", "bottles_install_path", "shortcut_entry", "no_shortcut_entry", "library_entry", "no_library_entry", "rpgmaker_quirks", "no_rpgmaker_quirks"])]
+        #[arg(long, conflicts_with_all = ["bottle", "bottle_auto", "bottles_root", "bottles_install_path", "shortcut_entry", "no_shortcut_entry", "library_entry", "no_library_entry", "rpgmaker_quirks", "no_rpgmaker_quirks"])]
         no_bottles: bool,
 
         /// Select the bottle (takes precedence over metadata overrides).
         #[arg(long)]
         bottle: Option<String>,
+
+        /// Automatically use the bottle resolved from configuration and overrides.
+        #[arg(long, conflicts_with = "bottle")]
+        bottle_auto: bool,
 
         /// Directory containing the Bottles bottles.
         #[arg(long)]
@@ -141,9 +145,9 @@ enum Command {
         #[arg(long, requires = "auto")]
         ignore_common: bool,
 
-        /// Exact executable path relative to the extracted archive root.
+        /// Exact executable path relative to the extracted root; repeat to install several.
         #[arg(long, value_name = "PATH")]
-        exe: Option<PathBuf>,
+        exe: Vec<PathBuf>,
 
         /// Extraction backend; builtin is the default when compiled in.
         #[arg(long, value_enum, default_value_t = CliExtractionBackend::default())]
@@ -180,6 +184,7 @@ pub(super) fn run() -> Result<()> {
             config,
             no_bottles,
             bottle,
+            bottle_auto,
             bottles_root,
             bottles_install_path,
             shortcut_entry,
@@ -279,6 +284,7 @@ pub(super) fn run() -> Result<()> {
             let bottles_enabled = !no_bottles
                 && (configured_bottles.is_some()
                     || bottle.is_some()
+                    || bottle_auto
                     || bottles_root.is_some()
                     || bottles_install_path.is_some()
                     || shortcut_entry
@@ -294,9 +300,7 @@ pub(super) fn run() -> Result<()> {
                         root: bottles_root.clone().context(
                             "--bottles-root is required without configured Bottles settings",
                         )?,
-                        bottle: bottle
-                            .clone()
-                            .context("--bottle is required without configured Bottles settings")?,
+                        bottle: bottle.clone().unwrap_or_default(),
                         install_path: None,
                         shortcut_entry: true,
                         library_entry: false,
@@ -310,7 +314,7 @@ pub(super) fn run() -> Result<()> {
             let bottles_cli = if bottles_enabled {
                 Some(rustybottles::config::BottlesSettingsOverride {
                     root: bottles_root,
-                    bottle,
+                    bottle: bottle.clone(),
                     install_path: bottles_install_path,
                     shortcut_entry: if shortcut_entry {
                         Some(true)
@@ -360,7 +364,11 @@ pub(super) fn run() -> Result<()> {
                             || config.as_ref().is_some_and(|cfg| cfg.meta.ignore_common),
                     }
                 } else {
-                    exe.clone().map_or(SelectionMode::Ask, SelectionMode::Exact)
+                    if exe.is_empty() {
+                        SelectionMode::Ask
+                    } else {
+                        SelectionMode::ExactMultiple(exe.clone())
+                    }
                 };
                 request.executable_pattern = pattern.clone();
                 request.name_template = template.clone();
@@ -369,6 +377,13 @@ pub(super) fn run() -> Result<()> {
                 request.force =
                     !no_force && (force || config.as_ref().is_some_and(|cfg| cfg.extract.force));
 
+                request.bottle_selection = if let Some(name) = &bottle {
+                    BottleSelectionMode::Exact(name.clone())
+                } else if bottle_auto {
+                    BottleSelectionMode::Auto
+                } else {
+                    BottleSelectionMode::Ask
+                };
                 request.bottles = bottles.clone();
                 request.bottles_cli = bottles_cli.clone();
                 request.bottles_use_install_path = explicit_install_path;
@@ -401,9 +416,11 @@ pub(super) fn run() -> Result<()> {
 
                 let result = install_game(&request, &mut TerminalSelector)
                     .with_context(|| format!("failed to install {}", archive.display()))?;
-                println!("Installed to {}", result.root.display());
-                if let Some(executable) = result.executable {
-                    println!("Executable: {}", executable.display());
+                for installed in result.installations {
+                    println!("Installed to {}", installed.root.display());
+                    if let Some(executable) = installed.executable {
+                        println!("Executable: {}", executable.display());
+                    }
                 }
             }
         }
@@ -512,7 +529,7 @@ fn source_directory_name(archive: &Path) -> Result<PathBuf> {
 struct TerminalSelector;
 
 impl ExecutableSelector for TerminalSelector {
-    fn select(&mut self, candidates: &[PathBuf]) -> Result<usize> {
+    fn select(&mut self, candidates: &[PathBuf]) -> Result<Vec<usize>> {
         ensure!(
             io::stdin().is_terminal(),
             "interactive selection requires a terminal; pass --exe"
@@ -522,12 +539,27 @@ impl ExecutableSelector for TerminalSelector {
             .map(|path| Path::new(path).display().to_string())
             .collect();
 
-        Select::new()
-            .with_prompt("Choose an executable")
+        let selected = MultiSelect::new()
+            .with_prompt("Choose executables (space to select, enter to confirm)")
             .items(&items)
-            .default(0)
             .interact_opt()
             .context("could not display executable selection")?
+            .context("selection cancelled")?;
+        ensure!(!selected.is_empty(), "no executables selected");
+        Ok(selected)
+    }
+
+    fn select_bottle(&mut self, candidates: &[String]) -> Result<usize> {
+        ensure!(
+            io::stdin().is_terminal(),
+            "interactive bottle selection requires a terminal; pass --bottle or --bottle-auto"
+        );
+        Select::new()
+            .with_prompt("Choose a bottle")
+            .items(candidates)
+            .default(0)
+            .interact_opt()
+            .context("could not display bottle selection")?
             .context("selection cancelled")
     }
 }

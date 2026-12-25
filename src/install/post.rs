@@ -19,6 +19,12 @@ pub(super) fn post_install(
         settings.force = force;
     }
 
+    if let Some(settings) = &mut metadata.bottles {
+        settings.bottle =
+            crate::bottles::select_bottle(settings, &request.bottle_selection, selector)
+                .map_err(InstallError::Bottles)?;
+    }
+
     if !request.shallow && metadata.bottles.is_none() {
         return Ok(None);
     }
@@ -73,10 +79,19 @@ pub(super) fn post_install(
     let source = fs::canonicalize(&request.archive)
         .context("cannot resolve source")
         .map_err(InstallError::Preparation)?;
+    let parent = target
+        .parent()
+        .context("target has no parent")
+        .map_err(InstallError::Preparation)?;
+    let canonical_parent = fs::canonicalize(parent)
+        .context("cannot resolve installation parent")
+        .map_err(InstallError::Preparation)?;
+    let target_name = target
+        .file_name()
+        .context("target has no filename")
+        .map_err(InstallError::Preparation)?;
     if source.is_dir()
-        && target
-            .parent()
-            .is_some_and(|parent| parent.starts_with(&source))
+        && (canonical_parent.starts_with(&source) || canonical_parent.join(target_name) == source)
     {
         return Err(InstallError::Preparation(anyhow::anyhow!(
             "installation target cannot be inside the source directory"
@@ -88,7 +103,7 @@ pub(super) fn post_install(
             .bottles
             .as_ref()
             .is_some_and(|settings| settings.force);
-    let backup = if metadata.bottles.is_some() && force && fs::symlink_metadata(&target).is_ok() {
+    let backup = if force && fs::symlink_metadata(&target).is_ok() {
         let parent = target
             .parent()
             .context("target has no parent")

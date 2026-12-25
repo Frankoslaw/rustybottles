@@ -47,10 +47,16 @@ pub fn run_with_rules(
     context: &mut MetadataContext,
     rules: &BTreeMap<String, EngineRule>,
 ) -> Result<()> {
+    let root = match context.values.get("executable") {
+        Some(MetadataValue::Path(path)) => context
+            .root()
+            .join(path.parent().unwrap_or_else(|| Path::new(""))),
+        _ => context.root().to_path_buf(),
+    };
     let mut labels = Vec::new();
     for (name, rule) in rules {
         for marker in &rule.search_files {
-            if matches_marker(context.root(), marker, rule.search_recursive)? {
+            if matches_marker(&root, marker, rule.search_recursive)? {
                 labels.push(name.clone());
                 break;
             }

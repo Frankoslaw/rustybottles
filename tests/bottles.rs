@@ -60,7 +60,7 @@ fn resolves_override_and_registers_bottles_entries() {
     let temp = tempfile::tempdir().unwrap();
     let (source, config) = fixture(temp.path());
     let output = Command::new(env!("CARGO_BIN_EXE_rustybottles"))
-        .args(["install"])
+        .args(["install", "--bottle-auto"])
         .arg(&source)
         .arg("--config")
         .arg(&config)
@@ -99,7 +99,7 @@ fn registration_failure_preserves_source() {
     let (source, config) = fixture(temp.path());
     fs::write(temp.path().join("bottles/unity/bottle.yml"), "invalid: [").unwrap();
     let output = Command::new(env!("CARGO_BIN_EXE_rustybottles"))
-        .args(["install"])
+        .args(["install", "--bottle-auto"])
         .arg(&source)
         .arg("--config")
         .arg(&config)
@@ -125,6 +125,7 @@ fn explicit_install_path_takes_precedence_over_bottle_default() {
 
     let output = Command::new(env!("CARGO_BIN_EXE_rustybottles"))
         .arg("install")
+        .arg("--bottle-auto")
         .arg(&source)
         .arg("--config")
         .arg(&config)
@@ -162,6 +163,7 @@ fn no_force_overrides_bottle_force_and_preserves_existing_files() {
 
     let output = Command::new(env!("CARGO_BIN_EXE_rustybottles"))
         .arg("install")
+        .arg("--bottle-auto")
         .arg(&source)
         .arg("--config")
         .arg(&config)
@@ -253,6 +255,7 @@ fn missing_wrestool_warns_only_when_executable_icon_is_needed() {
 
     let output = Command::new(env!("CARGO_BIN_EXE_rustybottles"))
         .arg("install")
+        .arg("--bottle-auto")
         .arg(&source)
         .arg("--config")
         .arg(&config)

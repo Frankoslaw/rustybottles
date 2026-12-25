@@ -15,12 +15,12 @@ rustybottles install '~/Downloads/*.zip' --install-path ~/Games
 
 Each source is installed separately. Processing stops on the first failure; earlier successful installs remain in place. `--cleanup-source` applies to each successful install.
 
-Use `--list-executables` to see relative paths, `--exe PATH` to select one, or `--deep-copy` to keep the full extracted tree. `rustybottles install --help` lists the extraction and selection options.
+Use `--list-executables` to see relative paths, repeat `--exe PATH` to select specific executables, or `--deep-copy` to keep the full extracted tree. When multiple executables are found, select one or more with space and confirm with Enter. Each selection is installed separately; multiple selections use their executable names as destination folder names, adding a numeric suffix when names repeat. If a later installation fails, earlier installations remain and the source is preserved. `rustybottles install --help` lists the extraction and selection options.
 
 ## Bottles
 
 Configure `[bottles]` and optional engine overrides as shown in `rustybottles.example.toml`, then pass `--config FILE` or place the configuration in the current directory or home. A configured Bottles integration selects the bottle after extraction and creates the requested shortcut and library entries. An explicit `--install-path` takes precedence over the configured bottle installation directory.
 
-Use `--bottles-root`, `--bottle`, and `--bottles-install-path` to configure the destination from the CLI. `--no-bottles` disables a configured integration. The `--shortcut-entry`, `--no-shortcut-entry`, `--library-entry`, `--no-library-entry`, `--rpgmaker-quirks`, and `--no-rpgmaker-quirks` flags override the resolved settings.
+By default, choose one of the existing bottles interactively for each selected game. Use `--bottle NAME` to select a bottle explicitly or `--bottle-auto` to use the configured bottle and matching engine overrides. Use `--bottles-root` and `--bottles-install-path` to configure the destination from the CLI. `--no-bottles` disables a configured integration. The `--shortcut-entry`, `--no-shortcut-entry`, `--library-entry`, `--no-library-entry`, `--rpgmaker-quirks`, and `--no-rpgmaker-quirks` flags override the resolved settings.
 
 Executable icon extraction for library entries uses `wrestool` and `icotool` from icoutils. If either is unavailable or extraction fails, the installer warns and continues registration. Close Bottles while installing: each metadata file is replaced atomically, but updates to multiple Bottles files are not a single transaction.

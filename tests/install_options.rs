@@ -8,7 +8,7 @@ use rustybottles::{
 
 struct Selector;
 impl ExecutableSelector for Selector {
-    fn select(&mut self, _: &[PathBuf]) -> anyhow::Result<usize> {
+    fn select(&mut self, _: &[PathBuf]) -> anyhow::Result<Vec<usize>> {
         anyhow::bail!("selection cancelled")
     }
 }
@@ -34,7 +34,7 @@ fn cleanup_source_only_after_success_and_never_inside_source() {
 
     request.install_path = dir.path().join("installed");
     let result = install_game(&request, &mut Selector).unwrap();
-    assert!(result.root.join("game.exe").is_file());
+    assert!(result.installations[0].root.join("game.exe").is_file());
     assert!(!source.exists());
 }
 
@@ -53,18 +53,8 @@ fn force_preserves_previous_install_on_failure() {
     request.selection = SelectionMode::Exact("missing.exe".into());
     assert!(install_game(&request, &mut Selector).is_err());
 
-    let backup = fs::read_dir(dir.path())
-        .unwrap()
-        .map(|entry| entry.unwrap().path())
-        .find(|path| {
-            path.file_name()
-                .unwrap()
-                .to_string_lossy()
-                .starts_with(".rustybottles-backup-")
-        })
-        .unwrap();
     assert_eq!(
-        fs::read_to_string(backup.join("previous-install/old.txt")).unwrap(),
+        fs::read_to_string(dir.path().join("installed/old.txt")).unwrap(),
         "old"
     );
 }
@@ -96,18 +86,23 @@ fn termination_and_depth_keep_unvisited_nested_archives() {
     request.shallow = false;
     request.extraction.until = rustybottles::config::ExtractUntil::Executable;
     let result = install_game(&request, &mut Selector).unwrap();
-    assert!(result.root.join("nested.tar.gz").is_file());
+    assert!(result.installations[0].root.join("nested.tar.gz").is_file());
 
     request.install_path = dir.path().join("depth-stop");
     request.extraction.until = rustybottles::config::ExtractUntil::MaxDepth;
     request.extraction.max_depth = 0;
     let result = install_game(&request, &mut Selector).unwrap();
-    assert!(result.root.join("nested.tar.gz").is_file());
+    assert!(result.installations[0].root.join("nested.tar.gz").is_file());
 
     request.install_path = dir.path().join("unpacked");
     request.extraction.until = rustybottles::config::ExtractUntil::NoArchives;
     request.extraction.max_depth = 32;
     let result = install_game(&request, &mut Selector).unwrap();
-    assert!(result.root.join("nested/nested.exe").is_file());
-    assert!(!result.root.join("nested.tar.gz").exists());
+    assert!(
+        result.installations[0]
+            .root
+            .join("nested/nested.exe")
+            .is_file()
+    );
+    assert!(!result.installations[0].root.join("nested.tar.gz").exists());
 }

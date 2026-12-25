@@ -9,13 +9,14 @@ use std::path::{Path, PathBuf};
 pub use archive::ExtractionBackend;
 pub use install::InstallError;
 
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub struct InstallRequest {
     pub archive: PathBuf,
     pub install_path: PathBuf,
     pub backend: ExtractionBackend,
     pub shallow: bool,
     pub selection: SelectionMode,
+    pub bottle_selection: BottleSelectionMode,
     pub executable_pattern: String,
     pub extraction: ExtractionSettings,
     pub cleanup_source: bool,
@@ -39,6 +40,7 @@ impl InstallRequest {
             backend: ExtractionBackend::default(),
             shallow: true,
             selection: SelectionMode::Ask,
+            bottle_selection: BottleSelectionMode::Ask,
             executable_pattern: "*.exe".into(),
             extraction: ExtractionSettings::default(),
             cleanup_source: false,
@@ -92,18 +94,36 @@ pub enum SelectionMode {
     #[default]
     Ask,
     Exact(PathBuf),
+    ExactMultiple(Vec<PathBuf>),
     Auto {
         prefer_longest: bool,
         ignore_common: bool,
     },
 }
 
+#[derive(Debug, Default, Clone)]
+pub enum BottleSelectionMode {
+    #[default]
+    Ask,
+    Exact(String),
+    Auto,
+}
+
 pub trait ExecutableSelector {
-    fn select(&mut self, candidates: &[PathBuf]) -> anyhow::Result<usize>;
+    fn select(&mut self, candidates: &[PathBuf]) -> anyhow::Result<Vec<usize>>;
+
+    fn select_bottle(&mut self, _candidates: &[String]) -> anyhow::Result<usize> {
+        anyhow::bail!("interactive bottle selection is unavailable")
+    }
 }
 
 #[derive(Debug)]
 pub struct InstallResult {
+    pub installations: Vec<InstalledGame>,
+}
+
+#[derive(Debug)]
+pub struct InstalledGame {
     pub root: PathBuf,
     pub executable: Option<PathBuf>,
     pub metadata: metadata::MetadataContext,

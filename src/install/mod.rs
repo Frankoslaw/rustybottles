@@ -34,6 +34,7 @@ pub(super) fn install_game(
     }
 
     if request.bottles.is_none()
+        && !request.shallow
         && request.force
         && std::fs::symlink_metadata(&request.install_path).is_ok()
     {
@@ -68,7 +69,7 @@ fn replace_existing(
                 .with_context(|| {
                     format!(
                         "installation completed at {}, but backup cleanup failed",
-                        result.root.display()
+                        result.installations[0].root.display()
                     )
                 })
                 .map_err(InstallError::Cleanup)?;
@@ -153,7 +154,62 @@ fn run_install(
         }
     })
     .map_err(InstallError::Extraction)?;
-    let executable = post::post_install(&mut context, request, selector)?;
+    let selections = if let Some(mode) = &context.selection {
+        let candidates = metadata::executable::find_matching_executables(
+            context.root(),
+            &request.executable_pattern,
+        )
+        .map_err(InstallError::Selection)?;
+        metadata::executable::select_executables(&candidates, mode, selector)
+            .map_err(InstallError::Selection)?
+    } else {
+        Vec::new()
+    };
+    let multiple = selections.len() > 1;
+    let mut game_requests = Vec::new();
+    if selections.is_empty() {
+        game_requests.push((request.clone(), None));
+    } else {
+        for selected in selections {
+            let mut game_request = request.clone();
+            if multiple {
+                let name = selected
+                    .file_stem()
+                    .context("executable has no filename")
+                    .map_err(InstallError::Selection)?;
+                let mut folder = name.to_os_string();
+                let mut suffix = 2;
+                loop {
+                    game_request.install_path = request.install_path.with_file_name(&folder);
+                    if !game_requests.iter().any(
+                        |(other, _): &(InstallRequest, Option<PathBuf>)| {
+                            other.install_path == game_request.install_path
+                        },
+                    ) {
+                        break;
+                    }
+                    folder = name.to_os_string();
+                    folder.push(format!("-{suffix}"));
+                    suffix += 1;
+                }
+            }
+            game_requests.push((game_request, Some(selected)));
+        }
+    }
+
+    let mut installations = Vec::new();
+    for (game_request, selected) in game_requests {
+        let mut game_context = context.clone();
+        game_context.selection = selected.map(crate::SelectionMode::Exact);
+        let executable = post::post_install(&mut game_context, &game_request, selector)?;
+        installations.push(crate::InstalledGame {
+            root: game_context.root().to_path_buf(),
+            executable,
+            metadata: game_context,
+        });
+    }
+    let first = installations.first().expect("at least one installation");
+    let root = first.root.clone();
 
     if let Some(staging) = staging {
         staging
@@ -168,7 +224,7 @@ fn run_install(
             .with_context(|| {
                 format!(
                     "installation completed at {}, but cannot inspect source {}",
-                    context.root().display(),
+                    root.display(),
                     source.display()
                 )
             })
@@ -182,18 +238,14 @@ fn run_install(
             .with_context(|| {
                 format!(
                     "installation completed at {}, but cannot remove source {}",
-                    context.root().display(),
+                    root.display(),
                     source.display()
                 )
             })
             .map_err(InstallError::Cleanup)?;
     }
 
-    Ok(InstallResult {
-        root: context.root().to_path_buf(),
-        executable,
-        metadata: context,
-    })
+    Ok(InstallResult { installations })
 }
 
 pub(super) fn list_executables(

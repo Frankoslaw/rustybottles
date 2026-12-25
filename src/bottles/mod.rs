@@ -12,6 +12,67 @@ use uuid::Uuid;
 use crate::config::BottlesSettings;
 use crate::metadata::{MetadataContext, MetadataValue, icon::IconSource};
 
+/// Select a bottle independently from executable selection.
+pub fn select_bottle(
+    settings: &BottlesSettings,
+    mode: &crate::BottleSelectionMode,
+    selector: &mut dyn crate::ExecutableSelector,
+) -> Result<String> {
+    let selected = match mode {
+        crate::BottleSelectionMode::Auto => {
+            ensure!(
+                !settings.bottle.is_empty(),
+                "no bottle configured for automatic selection"
+            );
+            Ok(settings.bottle.clone())
+        }
+        crate::BottleSelectionMode::Exact(name) => Ok(name.clone()),
+        crate::BottleSelectionMode::Ask => {
+            let mut bottles = fs::read_dir(&settings.root)
+                .with_context(|| format!("cannot list bottles in {}", settings.root.display()))?
+                .map(|entry| {
+                    let entry = entry?;
+                    if entry.file_type()?.is_dir() {
+                        Ok(entry.file_name().into_string().ok())
+                    } else {
+                        Ok(None)
+                    }
+                })
+                .collect::<std::io::Result<Vec<_>>>()?
+                .into_iter()
+                .flatten()
+                .collect::<Vec<_>>();
+            bottles.sort();
+            ensure!(
+                !bottles.is_empty(),
+                "no bottles found in {}",
+                settings.root.display()
+            );
+            let index = if bottles.len() == 1 {
+                0
+            } else {
+                selector.select_bottle(&bottles)?
+            };
+            bottles
+                .get(index)
+                .cloned()
+                .context("bottle selector returned an invalid index")
+        }
+    }?;
+    ensure!(
+        matches!(
+            Path::new(&selected).components().next(),
+            Some(Component::Normal(_))
+        ) && Path::new(&selected).components().count() == 1,
+        "invalid bottle name"
+    );
+    ensure!(
+        settings.root.join(&selected).is_dir(),
+        "bottle does not exist: {selected}"
+    );
+    Ok(selected)
+}
+
 /// Resolve the installation root inside an existing bottle.
 pub fn destination(settings: &BottlesSettings, game_folder: &str) -> Result<PathBuf> {
     ensure!(

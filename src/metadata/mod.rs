@@ -124,8 +124,8 @@ mod tests {
 
     struct Selector;
     impl ExecutableSelector for Selector {
-        fn select(&mut self, _: &[PathBuf]) -> anyhow::Result<usize> {
-            Ok(0)
+        fn select(&mut self, _: &[PathBuf]) -> anyhow::Result<Vec<usize>> {
+            Ok(vec![0])
         }
     }
 
