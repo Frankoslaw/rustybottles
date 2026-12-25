@@ -19,6 +19,7 @@ struct Cli {
 #[derive(Debug, Subcommand)]
 enum Command {
     Install {
+        /// Archive, directory, or individual file to install.
         archive: PathBuf,
 
         /// Existing parent directory in which the game folder will be created.
@@ -81,7 +82,7 @@ pub(super) fn run() -> Result<()> {
             }
 
             let parent = target.context("--target is required for installation")?;
-            let target = parent.join(archive_directory_name(&archive)?);
+            let target = parent.join(source_directory_name(&archive)?);
 
             let request = InstallRequest {
                 archive,
@@ -102,11 +103,15 @@ pub(super) fn run() -> Result<()> {
     Ok(())
 }
 
-fn archive_directory_name(archive: &Path) -> Result<PathBuf> {
+fn source_directory_name(archive: &Path) -> Result<PathBuf> {
     let name = archive
         .file_name()
         .context("archive path has no filename")?;
     let path = Path::new(name);
+    if archive.is_dir() {
+        return Ok(path.to_path_buf());
+    }
+
     let extension = path.extension();
 
     let stem = match extension.and_then(|ext| ext.to_str()) {
@@ -122,7 +127,7 @@ fn archive_directory_name(archive: &Path) -> Result<PathBuf> {
             }
         }
         Some(ext)
-            if ["tgz", "zip", "rar", "7z", "tar"]
+            if ["tgz", "zip", "rar", "7z", "tar", "exe"]
                 .iter()
                 .any(|known| ext.eq_ignore_ascii_case(known)) =>
         {

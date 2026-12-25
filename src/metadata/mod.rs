@@ -1,7 +1,8 @@
-//! Independent metadata stages operating on an extracted game tree.
+//! Ordered metadata stages operating on an extracted game tree.
 
 pub mod engine;
 pub mod executable;
+pub mod hash;
 pub mod name;
 
 use std::collections::HashMap;
@@ -19,6 +20,8 @@ pub enum MetadataValue {
 pub struct MetadataContext {
     root: PathBuf,
     pub values: HashMap<String, MetadataValue>,
+    pub selection: Option<crate::SelectionMode>,
+    pub stages: MetadataStages,
 }
 
 impl MetadataContext {
@@ -26,6 +29,8 @@ impl MetadataContext {
         Self {
             root,
             values: HashMap::new(),
+            selection: None,
+            stages: MetadataStages::default(),
         }
     }
 
@@ -36,6 +41,38 @@ impl MetadataContext {
     pub fn root(&self) -> &Path {
         &self.root
     }
+}
+
+/// Optional metadata stages, run after executable selection in dependency order.
+#[derive(Debug, Default, Clone)]
+pub struct MetadataStages {
+    pub engine: bool,
+    pub hashes: bool,
+    pub name_template: Option<String>,
+}
+
+/// Run enabled stages in order: executable, engine, hashes, then name.
+pub fn run(
+    context: &mut MetadataContext,
+    selector: &mut dyn crate::ExecutableSelector,
+) -> anyhow::Result<()> {
+    if let Some(selection) = context.selection.clone() {
+        executable::run(context, &selection, selector)?;
+    }
+
+    if context.stages.engine {
+        engine::run(context)?;
+    }
+
+    if context.stages.hashes {
+        hash::run(context)?;
+    }
+
+    if let Some(template) = context.stages.name_template.clone() {
+        name::run(context, &template)?;
+    }
+
+    Ok(())
 }
 
 #[cfg(test)]
@@ -60,15 +97,13 @@ mod tests {
         let mut context = MetadataContext::new(dir.path().to_path_buf());
 
         executable::run(&mut context, &SelectionMode::Ask, &mut Selector).unwrap();
-        context
-            .values
-            .insert("game_name".into(), MetadataValue::Text("Game".into()));
+
         engine::run_with_rules(&mut context, &std::collections::BTreeMap::new()).unwrap();
         name::run(&mut context, "{game_name}: {unknown}").unwrap();
 
         assert_eq!(
             context.values.get("name"),
-            Some(&MetadataValue::Text("Game: {unknown}".into()))
+            Some(&MetadataValue::Text("game: {unknown}".into()))
         );
     }
 
@@ -122,12 +157,13 @@ mod tests {
             .values
             .insert("executable".into(), MetadataValue::Path("Game.exe".into()));
 
-        name::populate(
-            &mut context,
-            true,
-            "{game_name}|{exe_name}|{exe_hash}|{unknown}",
-        )
-        .unwrap();
+        context.selection = Some(SelectionMode::Ask);
+        context.stages = MetadataStages {
+            engine: true,
+            hashes: true,
+            name_template: Some("{game_name}|{exe_name}|{exe_hash}|{unknown}".into()),
+        };
+        run(&mut context, &mut Selector).unwrap();
         assert_eq!(context.values.get("name"), Some(&MetadataValue::Text("Cool RPG|Game|ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad|{unknown}".into())));
     }
 }

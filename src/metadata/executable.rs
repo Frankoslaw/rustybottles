@@ -73,7 +73,42 @@ pub fn run(
     selector: &mut dyn ExecutableSelector,
 ) -> Result<()> {
     let candidates = find_executables(context.root())?;
+    if candidates.is_empty() && matches!(mode, SelectionMode::Ask) {
+        return Ok(());
+    }
+
     let selected = select_executable(&candidates, mode, selector)?;
+    let exe_name = selected
+        .file_stem()
+        .and_then(|value| value.to_str())
+        .context("executable name is not valid UTF-8")?
+        .to_owned();
+    let folder_name = selected
+        .parent()
+        .and_then(|parent| parent.file_name())
+        .and_then(|value| value.to_str())
+        .or_else(|| match context.values.get("game_folder_name") {
+            Some(super::MetadataValue::Text(name)) => Some(name.as_str()),
+            _ => context.root().file_name().and_then(|value| value.to_str()),
+        })
+        .context("game folder name is not valid UTF-8")?
+        .to_owned();
+    let game_name = if exe_name.to_lowercase().starts_with("game") {
+        folder_name.clone()
+    } else {
+        exe_name.clone()
+    };
+
+    context
+        .values
+        .insert("exe_name".into(), super::MetadataValue::Text(exe_name));
+    context.values.insert(
+        "folder_name".into(),
+        super::MetadataValue::Text(folder_name),
+    );
+    context
+        .values
+        .insert("game_name".into(), super::MetadataValue::Text(game_name));
     context
         .values
         .insert("executable".into(), super::MetadataValue::Path(selected));

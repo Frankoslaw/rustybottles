@@ -28,7 +28,7 @@ impl InstallRequest {
     }
 }
 
-#[derive(Debug, Default)]
+#[derive(Debug, Default, Clone)]
 pub enum SelectionMode {
     #[default]
     Ask,

@@ -56,6 +56,33 @@ pub fn run_with_rules(
             }
         }
     }
+    if labels.iter().any(|label| label == "rpgmaker")
+        && let Some(MetadataValue::Path(executable)) = context.values.get("executable")
+        && executable
+            .components()
+            .all(|c| matches!(c, std::path::Component::Normal(_)))
+        && let Some(folder) = context.root().join(executable).parent()
+        && let Ok(data) = std::fs::read_to_string(folder.join("package.json"))
+        && let Ok(package) = serde_json::from_str::<serde_json::Value>(&data)
+        && package.get("main").and_then(|v| v.as_str()) == Some("www/index.html")
+        && let Some(name) = package
+            .get("name")
+            .and_then(|v| v.as_str())
+            .filter(|name| !name.is_empty())
+    {
+        let game_name = if name.to_lowercase().starts_with("game") {
+            match context.values.get("folder_name") {
+                Some(MetadataValue::Text(folder)) => folder.clone(),
+                _ => name.to_owned(),
+            }
+        } else {
+            name.to_owned()
+        };
+        context
+            .values
+            .insert("game_name".into(), MetadataValue::Text(game_name));
+    }
+
     context
         .values
         .insert("engines".into(), MetadataValue::TextList(labels));
