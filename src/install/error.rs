@@ -12,6 +12,9 @@ pub enum InstallError {
     #[error("copy to destination failed")]
     Copy(#[source] anyhow::Error),
 
+    #[error("Bottles integration failed")]
+    Bottles(#[source] anyhow::Error),
+
     #[error("temporary cleanup failed")]
     Cleanup(#[source] anyhow::Error),
 }

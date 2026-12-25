@@ -18,7 +18,7 @@ pub(super) fn install_game(
     let source = std::fs::canonicalize(&request.archive)
         .context("cannot resolve source")
         .map_err(InstallError::Preparation)?;
-    if source.is_dir() {
+    if source.is_dir() && request.bottles.is_none() {
         let parent = request
             .install_path
             .parent()
@@ -33,7 +33,10 @@ pub(super) fn install_game(
         }
     }
 
-    if request.force && std::fs::symlink_metadata(&request.install_path).is_ok() {
+    if request.bottles.is_none()
+        && request.force
+        && std::fs::symlink_metadata(&request.install_path).is_ok()
+    {
         return replace_existing(request, selector);
     }
 
@@ -87,7 +90,7 @@ fn run_install(
     request: &InstallRequest,
     selector: &mut dyn ExecutableSelector,
 ) -> Result<InstallResult, InstallError> {
-    let staging = if request.shallow {
+    let staging = if request.shallow || request.bottles.is_some() {
         Some(
             tempfile::tempdir()
                 .context("cannot create temporary staging directory")
@@ -116,12 +119,18 @@ fn run_install(
 
     context.executable_pattern = request.executable_pattern.clone();
     context.engine_rules = request.engine_rules.clone();
-    context.stages.engine = context.engine_rules.is_some();
-    if request.shallow {
+    context.bottles = request.bottles.clone();
+    context.bottles_cli = request.bottles_cli.clone();
+    context.overrides = request.overrides.clone();
+    context.stages.engine = context.engine_rules.is_some() || context.bottles.is_some();
+    context.stages.hashes = context.bottles.is_some()
+        && (request.name_template.contains("{exe_hash}")
+            || request.name_template.contains("{folder_hash}"));
+    if request.shallow || context.bottles.is_some() {
         context.stages.name_template = Some(request.name_template.clone());
     }
 
-    if request.shallow {
+    if request.shallow || context.bottles.is_some() {
         context.selection = Some(request.selection.clone());
     }
 

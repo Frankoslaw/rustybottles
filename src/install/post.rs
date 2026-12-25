@@ -1,11 +1,11 @@
 use std::fs;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
-use anyhow::Context;
+use anyhow::{Context, Result};
 use fs_extra::dir::{CopyOptions, copy};
 
 use super::InstallError;
-use crate::{ExecutableSelector, InstallRequest, metadata};
+use crate::{ExecutableSelector, InstallRequest, bottles, metadata};
 
 pub(super) fn post_install(
     metadata: &mut metadata::MetadataContext,
@@ -13,12 +13,18 @@ pub(super) fn post_install(
     selector: &mut dyn ExecutableSelector,
 ) -> Result<Option<PathBuf>, InstallError> {
     metadata::run(metadata, selector).map_err(InstallError::Selection)?;
+    if let Some(force) = request.bottles_force
+        && let Some(settings) = &mut metadata.bottles
+    {
+        settings.force = force;
+    }
 
-    if !request.shallow {
+    if !request.shallow && metadata.bottles.is_none() {
         return Ok(None);
     }
-    let source = match metadata.values.get("executable") {
-        Some(metadata::MetadataValue::Path(path)) => Some(metadata.root().join(path)),
+
+    let selected = match metadata.values.get("executable") {
+        Some(metadata::MetadataValue::Path(path)) => Some(path.clone()),
         Some(_) => {
             return Err(InstallError::Selection(anyhow::anyhow!(
                 "executable metadata must be a path"
@@ -26,54 +32,167 @@ pub(super) fn post_install(
         }
         None => None,
     };
-    let source_dir = match &source {
-        Some(path) => path
-            .parent()
-            .context("executable has no parent")
-            .map_err(InstallError::Selection)?,
-        None => metadata.root(),
-    };
-    let name = source
+    if metadata
+        .bottles
         .as_ref()
-        .and_then(|path| path.file_name())
-        .map(|name| name.to_os_string());
+        .is_some_and(|settings| settings.shortcut_entry || settings.library_entry)
+        && selected.is_none()
+    {
+        return Err(InstallError::Bottles(anyhow::anyhow!(
+            "Bottles registration requires an executable"
+        )));
+    }
 
-    fs::create_dir(&request.install_path)
+    let source_dir = if request.shallow {
+        match &selected {
+            Some(path) => metadata
+                .root()
+                .join(path)
+                .parent()
+                .context("executable has no parent")
+                .map_err(InstallError::Selection)?
+                .to_path_buf(),
+            None => metadata.root().to_path_buf(),
+        }
+    } else {
+        metadata.root().to_path_buf()
+    };
+
+    let target = match &metadata.bottles {
+        Some(settings) if !request.bottles_use_install_path => {
+            let folder = request
+                .install_path
+                .file_name()
+                .and_then(|value| value.to_str())
+                .context("game folder name must be valid UTF-8")
+                .map_err(InstallError::Bottles)?;
+            bottles::destination(settings, folder).map_err(InstallError::Bottles)?
+        }
+        _ => request.install_path.clone(),
+    };
+    let source = fs::canonicalize(&request.archive)
+        .context("cannot resolve source")
+        .map_err(InstallError::Preparation)?;
+    if source.is_dir()
+        && target
+            .parent()
+            .is_some_and(|parent| parent.starts_with(&source))
+    {
+        return Err(InstallError::Preparation(anyhow::anyhow!(
+            "installation target cannot be inside the source directory"
+        )));
+    }
+
+    let force = request.force
+        || metadata
+            .bottles
+            .as_ref()
+            .is_some_and(|settings| settings.force);
+    let backup = if metadata.bottles.is_some() && force && fs::symlink_metadata(&target).is_ok() {
+        let parent = target
+            .parent()
+            .context("target has no parent")
+            .map_err(InstallError::Preparation)?;
+        let dir = tempfile::Builder::new()
+            .prefix(".rustybottles-backup-")
+            .tempdir_in(parent)
+            .context("cannot create backup directory")
+            .map_err(InstallError::Preparation)?;
+        fs::rename(&target, dir.path().join("previous-install"))
+            .context("cannot back up existing installation")
+            .map_err(InstallError::Preparation)?;
+        Some(dir)
+    } else {
+        None
+    };
+
+    let result = copy_and_register(
+        metadata,
+        &source_dir,
+        &target,
+        selected.as_deref(),
+        request.shallow,
+    );
+    match (result, backup) {
+        (Ok(executable), Some(backup)) => {
+            backup
+                .close()
+                .with_context(|| {
+                    format!(
+                        "installation completed at {}, but backup cleanup failed",
+                        target.display()
+                    )
+                })
+                .map_err(InstallError::Cleanup)?;
+            Ok(executable)
+        }
+        (Ok(executable), None) => Ok(executable),
+        (Err(error), Some(backup)) => {
+            let previous = backup.keep().join("previous-install");
+            Err(InstallError::Bottles(anyhow::Error::new(error).context(
+                format!("previous installation preserved at {}", previous.display()),
+            )))
+        }
+        (Err(error), None) => Err(error),
+    }
+}
+
+fn copy_and_register(
+    metadata: &mut metadata::MetadataContext,
+    source: &Path,
+    target: &Path,
+    selected: Option<&Path>,
+    shallow: bool,
+) -> Result<Option<PathBuf>, InstallError> {
+    fs::create_dir(target)
         .with_context(|| {
             format!(
                 "cannot create target {}; it must not exist and its parent must exist",
-                request.install_path.display()
+                target.display()
             )
         })
         .map_err(InstallError::Copy)?;
-
-    let options = CopyOptions::new().content_only(true);
-    copy(source_dir, &request.install_path, &options)
+    copy(source, target, &CopyOptions::new().content_only(true))
         .with_context(|| {
             format!(
                 "copy failed; partial installation may remain at {}",
-                request.install_path.display()
+                target.display()
             )
         })
         .map_err(InstallError::Copy)?;
 
-    let root = fs::canonicalize(&request.install_path)
-        .with_context(|| {
-            format!(
-                "cannot resolve installation target {}",
-                request.install_path.display()
-            )
-        })
+    let root = fs::canonicalize(target)
+        .context("cannot resolve installation target")
         .map_err(InstallError::Copy)?;
-    let executable = name.as_ref().map(|name| root.join(name));
-
-    if let Some(name) = name {
+    let relative = selected.map(|path| {
+        if shallow {
+            PathBuf::from(path.file_name().unwrap_or_default())
+        } else {
+            path.to_path_buf()
+        }
+    });
+    if let Some(path) = &relative {
         metadata.values.insert(
             "executable".into(),
-            metadata::MetadataValue::Path(PathBuf::from(name)),
+            metadata::MetadataValue::Path(path.clone()),
         );
     }
     metadata.set_root(root.clone());
+    let executable = relative.map(|path| root.join(path));
 
+    if let Some(settings) = metadata.bottles.clone()
+        && let Some(executable) = &executable
+    {
+        metadata::icon::run_with_quirks(metadata, settings.rpgmaker_quirks)
+            .map_err(InstallError::Bottles)?;
+        bottles::register(&settings, metadata, executable)
+            .with_context(|| {
+                format!(
+                    "files installed at {}; Bottles registration failed",
+                    root.display()
+                )
+            })
+            .map_err(InstallError::Bottles)?;
+    }
     Ok(executable)
 }

@@ -1,4 +1,5 @@
 mod archive;
+pub mod bottles;
 pub mod config;
 mod install;
 pub mod metadata;
@@ -21,6 +22,13 @@ pub struct InstallRequest {
     pub force: bool,
     pub name_template: String,
     pub engine_rules: Option<std::collections::BTreeMap<String, metadata::engine::EngineRule>>,
+    pub bottles: Option<config::BottlesSettings>,
+    pub bottles_cli: Option<config::BottlesSettingsOverride>,
+    /// Whether an explicit installation path takes precedence over the bottle default.
+    pub bottles_use_install_path: bool,
+    /// Explicitly override the resolved Bottles force setting.
+    pub bottles_force: Option<bool>,
+    pub overrides: std::collections::BTreeMap<String, config::OverrideSettings>,
 }
 
 impl InstallRequest {
@@ -37,6 +45,11 @@ impl InstallRequest {
             force: false,
             name_template: "{game_name}".into(),
             engine_rules: None,
+            bottles: None,
+            bottles_cli: None,
+            bottles_use_install_path: false,
+            bottles_force: None,
+            overrides: std::collections::BTreeMap::new(),
         }
     }
 }
