@@ -5,6 +5,7 @@ pub mod executable;
 pub mod hash;
 pub mod icon;
 pub mod name;
+pub mod overrides;
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -26,6 +27,9 @@ pub struct MetadataContext {
     pub stages: MetadataStages,
     pub executable_pattern: String,
     pub engine_rules: Option<std::collections::BTreeMap<String, engine::EngineRule>>,
+    pub bottles: Option<crate::config::BottlesSettings>,
+    pub overrides: std::collections::BTreeMap<String, crate::config::OverrideSettings>,
+    pub bottles_cli: Option<crate::config::BottlesSettingsOverride>,
 }
 
 impl MetadataContext {
@@ -37,6 +41,9 @@ impl MetadataContext {
             stages: MetadataStages::default(),
             executable_pattern: "*.exe".into(),
             engine_rules: None,
+            bottles: None,
+            overrides: std::collections::BTreeMap::new(),
+            bottles_cli: None,
         }
     }
 
@@ -55,10 +62,11 @@ pub struct MetadataStages {
     pub engine: bool,
     pub hashes: bool,
     pub icon: bool,
+    pub rpgmaker_quirks: bool,
     pub name_template: Option<String>,
 }
 
-/// Run enabled stages in order: executable, engine, icon, hashes, then name.
+/// Run enabled stages in order: executable, engine, overrides, icon, hashes, then name.
 pub fn run(
     context: &mut MetadataContext,
     selector: &mut dyn crate::ExecutableSelector,
@@ -73,6 +81,24 @@ pub fn run(
         } else {
             engine::run(context)?;
         }
+    }
+
+    if context.stages.engine {
+        overrides::run(context)?;
+    }
+
+    if let (Some(settings), Some(cli)) = (&mut context.bottles, &context.bottles_cli) {
+        overrides::apply(settings, cli);
+    }
+
+    if context
+        .bottles
+        .as_ref()
+        .map_or(context.stages.rpgmaker_quirks, |settings| {
+            settings.rpgmaker_quirks
+        })
+    {
+        engine::apply_rpgmaker_quirks(context);
     }
 
     if context.stages.icon {
@@ -177,6 +203,7 @@ mod tests {
             engine: true,
             hashes: true,
             icon: false,
+            rpgmaker_quirks: true,
             name_template: Some("{game_name}|{exe_name}|{exe_hash}|{unknown}".into()),
         };
         run(&mut context, &mut Selector).unwrap();

@@ -56,8 +56,15 @@ pub fn run_with_rules(
             }
         }
     }
-    if labels.iter().any(|label| label == "rpgmaker")
-        && let Some(MetadataValue::Path(executable)) = context.values.get("executable")
+    context
+        .values
+        .insert("engines".into(), MetadataValue::TextList(labels));
+    Ok(())
+}
+
+/// Apply the optional RPG Maker package naming quirk after settings are resolved.
+pub fn apply_rpgmaker_quirks(context: &mut MetadataContext) {
+    if let Some(MetadataValue::Path(executable)) = context.values.get("executable")
         && executable
             .components()
             .all(|c| matches!(c, std::path::Component::Normal(_)))
@@ -82,11 +89,6 @@ pub fn run_with_rules(
             .values
             .insert("game_name".into(), MetadataValue::Text(game_name));
     }
-
-    context
-        .values
-        .insert("engines".into(), MetadataValue::TextList(labels));
-    Ok(())
 }
 
 fn matches_marker(root: &Path, marker: &Path, recursive: bool) -> Result<bool> {

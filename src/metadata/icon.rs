@@ -14,6 +14,10 @@ pub enum IconSource {
 
 /// Prefer an RPG Maker package icon and otherwise use the selected executable.
 pub fn run(context: &mut MetadataContext) -> Result<()> {
+    run_with_quirks(context, true)
+}
+
+pub fn run_with_quirks(context: &mut MetadataContext, rpgmaker_quirks: bool) -> Result<()> {
     let executable = match context.values.get("executable") {
         Some(MetadataValue::Path(path)) => path,
         Some(_) => anyhow::bail!("executable metadata must be a path"),
@@ -37,8 +41,9 @@ pub fn run(context: &mut MetadataContext) -> Result<()> {
 
     let folder = executable.parent().context("executable has no parent")?;
     let package_file = context.root().join(folder).join("package.json");
-    let package_icon = fs::read_to_string(package_file)
-        .ok()
+    let package_icon = rpgmaker_quirks
+        .then(|| fs::read_to_string(package_file).ok())
+        .flatten()
         .and_then(|data| serde_json::from_str::<serde_json::Value>(&data).ok())
         .filter(|package| {
             package.get("main").and_then(|value| value.as_str()) == Some("www/index.html")

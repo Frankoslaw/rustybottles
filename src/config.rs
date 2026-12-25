@@ -107,7 +107,7 @@ impl Default for MetaSettings {
     }
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct BottlesSettings {
     pub root: PathBuf,
@@ -123,7 +123,7 @@ pub struct BottlesSettings {
     pub rpgmaker_quirks: bool,
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct OverrideSettings {
     pub search_files: Vec<PathBuf>,
@@ -132,7 +132,7 @@ pub struct OverrideSettings {
     pub bottles: Option<BottlesSettingsOverride>,
 }
 
-#[derive(Debug, Default, Deserialize)]
+#[derive(Debug, Default, Clone, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct BottlesSettingsOverride {
     pub root: Option<PathBuf>,
