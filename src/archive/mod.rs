@@ -25,6 +25,8 @@ pub enum ExtractionBackend {
 pub(crate) enum ArchiveFormat {
     TarGzip,
     Rar,
+    Zip,
+    SevenZip,
 }
 
 pub(crate) fn detect_format(source: &Path) -> Result<Option<ArchiveFormat>> {
@@ -45,6 +47,10 @@ pub(crate) fn detect_format(source: &Path) -> Result<Option<ArchiveFormat>> {
 
     Ok(match &header[..read] {
         [0x1f, 0x8b, 0x08, ..] => Some(ArchiveFormat::TarGzip),
+        [0x50, 0x4b, 0x03, 0x04, ..]
+        | [0x50, 0x4b, 0x05, 0x06, ..]
+        | [0x50, 0x4b, 0x07, 0x08, ..] => Some(ArchiveFormat::Zip),
+        [0x37, 0x7a, 0xbc, 0xaf, 0x27, 0x1c, ..] => Some(ArchiveFormat::SevenZip),
         bytes
             if bytes.starts_with(b"Rar!\x1a\x07\x00")
                 || bytes.starts_with(b"Rar!\x1a\x07\x01\x00") =>
@@ -76,7 +82,7 @@ pub(crate) fn extract_nested(
             Task::Archive(path, format, depth) => {
                 let directory = path.parent().context("nested archive has no parent")?;
                 let target = match format {
-                    ArchiveFormat::Rar => directory
+                    ArchiveFormat::Rar | ArchiveFormat::Zip | ArchiveFormat::SevenZip => directory
                         .join(path.file_name().context("archive has no name")?)
                         .with_extension(""),
                     ArchiveFormat::TarGzip => {

@@ -15,6 +15,7 @@ pub(super) fn extract(
     match format {
         ArchiveFormat::TarGzip => extract_tar_gzip(source, target),
         ArchiveFormat::Rar => extract_rar(source, target, password),
+        ArchiveFormat::Zip | ArchiveFormat::SevenZip => extract_with_7z(source, target, password),
     }
 }
 
@@ -57,6 +58,31 @@ fn extract_rar(source: &Path, target: &Path, password: Option<&str>) -> Result<(
     ensure!(
         output.status.success(),
         "unrar failed ({}): {}",
+        output.status,
+        String::from_utf8_lossy(&output.stderr).trim()
+    );
+    Ok(())
+}
+
+fn extract_with_7z(source: &Path, target: &Path, password: Option<&str>) -> Result<()> {
+    let mut output_arg = OsString::from("-o");
+    output_arg.push(target.as_os_str());
+    let mut password_arg = OsString::from("-p");
+    password_arg.push(password.unwrap_or("-"));
+
+    let output = Command::new("7z")
+        .args(["x", "-y", "-aos", "-bd"])
+        .arg(output_arg)
+        .arg(password_arg)
+        .arg("--")
+        .arg(source)
+        .stdin(Stdio::null())
+        .output()
+        .context("could not start 7z; ensure it is available on PATH")?;
+
+    ensure!(
+        output.status.success(),
+        "7z failed ({}): {}",
         output.status,
         String::from_utf8_lossy(&output.stderr).trim()
     );
