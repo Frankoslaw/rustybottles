@@ -3,6 +3,7 @@
 pub mod engine;
 pub mod executable;
 pub mod hash;
+pub mod icon;
 pub mod name;
 
 use std::collections::HashMap;
@@ -12,6 +13,7 @@ use std::path::{Path, PathBuf};
 pub enum MetadataValue {
     Text(String),
     TextList(Vec<String>),
+    IconSource(icon::IconSource),
     /// A path relative to the context root.
     Path(PathBuf),
 }
@@ -52,10 +54,11 @@ impl MetadataContext {
 pub struct MetadataStages {
     pub engine: bool,
     pub hashes: bool,
+    pub icon: bool,
     pub name_template: Option<String>,
 }
 
-/// Run enabled stages in order: executable, engine, hashes, then name.
+/// Run enabled stages in order: executable, engine, icon, hashes, then name.
 pub fn run(
     context: &mut MetadataContext,
     selector: &mut dyn crate::ExecutableSelector,
@@ -70,6 +73,10 @@ pub fn run(
         } else {
             engine::run(context)?;
         }
+    }
+
+    if context.stages.icon {
+        icon::run(context)?;
     }
 
     if context.stages.hashes {
@@ -169,6 +176,7 @@ mod tests {
         context.stages = MetadataStages {
             engine: true,
             hashes: true,
+            icon: false,
             name_template: Some("{game_name}|{exe_name}|{exe_hash}|{unknown}".into()),
         };
         run(&mut context, &mut Selector).unwrap();
