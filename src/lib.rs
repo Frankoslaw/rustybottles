@@ -1,5 +1,6 @@
 mod archive;
 mod install;
+pub mod metadata;
 
 use std::path::{Path, PathBuf};
 
@@ -42,6 +43,7 @@ pub trait ExecutableSelector {
 pub struct InstallResult {
     pub root: PathBuf,
     pub executable: Option<PathBuf>,
+    pub metadata: metadata::MetadataContext,
 }
 
 pub fn install_game(

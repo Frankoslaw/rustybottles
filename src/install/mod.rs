@@ -1,5 +1,4 @@
 mod error;
-mod executable;
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -9,7 +8,7 @@ use fs_extra::dir::{CopyOptions, copy};
 
 pub use error::InstallError;
 
-use crate::{ExecutableSelector, InstallRequest, InstallResult, archive};
+use crate::{ExecutableSelector, InstallRequest, InstallResult, archive, metadata};
 
 struct PreparedInstall {
     source: PathBuf,
@@ -36,9 +35,11 @@ pub(super) fn install_game(
         .map(|dir| dir.path().join("extracted"))
         .unwrap_or_else(|| request.target.clone());
 
-    let prepared = prepare(&request.archive, &extraction_target)?;
-    let root = extract(prepared, request.backend, staging.is_none())?;
-    let result = post_install(&root, request, selector)?;
+    let mut context = metadata::MetadataContext::new(extraction_target.clone());
+
+    let prepared = prepare(&mut context, &request.archive, &extraction_target)?;
+    extract(&mut context, prepared, request.backend, staging.is_none())?;
+    let result = post_install(&mut context, request, selector)?;
 
     if let Some(staging) = staging {
         staging
@@ -50,7 +51,11 @@ pub(super) fn install_game(
     Ok(result)
 }
 
-fn prepare(source: &Path, target: &Path) -> Result<PreparedInstall, InstallError> {
+fn prepare(
+    context: &mut metadata::MetadataContext,
+    source: &Path,
+    target: &Path,
+) -> Result<PreparedInstall, InstallError> {
     let source = fs::canonicalize(source)
         .with_context(|| format!("cannot resolve archive {}", source.display()))
         .map_err(InstallError::Preparation)?;
@@ -79,6 +84,8 @@ fn prepare(source: &Path, target: &Path) -> Result<PreparedInstall, InstallError
         .with_context(|| format!("cannot resolve target {}", target.display()))
         .map_err(InstallError::Preparation)?;
 
+    context.set_root(root.clone());
+
     Ok(PreparedInstall {
         source,
         format,
@@ -87,10 +94,11 @@ fn prepare(source: &Path, target: &Path) -> Result<PreparedInstall, InstallError
 }
 
 fn extract(
+    context: &mut metadata::MetadataContext,
     prepared: PreparedInstall,
     backend: crate::ExtractionBackend,
     preserve_target: bool,
-) -> Result<PathBuf, InstallError> {
+) -> Result<(), InstallError> {
     let result = archive::extract(&prepared.source, &prepared.root, backend, prepared.format)
         .and_then(|()| archive::extract_nested(&prepared.root, backend));
 
@@ -107,26 +115,31 @@ fn extract(
         })
         .map_err(InstallError::Extraction)?;
 
-    Ok(prepared.root)
+    context.set_root(prepared.root);
+    Ok(())
 }
 
 fn post_install(
-    extracted_root: &Path,
+    metadata: &mut metadata::MetadataContext,
     request: &InstallRequest,
     selector: &mut dyn ExecutableSelector,
 ) -> Result<InstallResult, InstallError> {
     if !request.shallow {
         return Ok(InstallResult {
-            root: extracted_root.to_path_buf(),
+            root: metadata.root().to_path_buf(),
             executable: None,
+            metadata: metadata.clone(),
         });
     }
 
-    let candidates =
-        executable::find_executables(extracted_root).map_err(InstallError::Selection)?;
-    let executable = executable::select_executable(&candidates, &request.selection, selector)
+    metadata::executable::run(metadata, &request.selection, selector)
         .map_err(InstallError::Selection)?;
-    let source = extracted_root.join(&executable);
+    let Some(metadata::MetadataValue::Path(executable)) = metadata.values.get("executable") else {
+        return Err(InstallError::Selection(anyhow::anyhow!(
+            "executable stage returned no path"
+        )));
+    };
+    let source = metadata.root().join(executable);
     let source_dir = source.parent().expect("relative executable has a parent");
     let name = source
         .file_name()
@@ -161,9 +174,16 @@ fn post_install(
         .map_err(InstallError::Copy)?;
     let executable = root.join(name);
 
+    metadata.values.insert(
+        "executable".into(),
+        metadata::MetadataValue::Path(PathBuf::from(name)),
+    );
+    metadata.set_root(root.clone());
+
     Ok(InstallResult {
         root,
         executable: Some(executable),
+        metadata: metadata.clone(),
     })
 }
 
@@ -175,9 +195,12 @@ pub(super) fn list_executables(
         .context("cannot create temporary staging directory")
         .map_err(InstallError::Preparation)?;
 
-    let prepared = prepare(source, &staging.path().join("extracted"))?;
-    let root = extract(prepared, backend, false)?;
-    let candidates = executable::find_executables(&root).map_err(InstallError::Selection)?;
+    let target = staging.path().join("extracted");
+    let mut context = metadata::MetadataContext::new(target.clone());
+    let prepared = prepare(&mut context, source, &target)?;
+    extract(&mut context, prepared, backend, false)?;
+    let candidates =
+        metadata::executable::find_executables(context.root()).map_err(InstallError::Selection)?;
 
     staging
         .close()

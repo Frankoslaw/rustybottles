@@ -5,7 +5,7 @@ use anyhow::{Context, Result, bail, ensure};
 
 use crate::{ExecutableSelector, SelectionMode};
 
-pub(super) fn find_executables(root: &Path) -> Result<Vec<PathBuf>> {
+pub fn find_executables(root: &Path) -> Result<Vec<PathBuf>> {
     let mut pending = vec![PathBuf::new()];
     let mut found = Vec::new();
 
@@ -34,7 +34,7 @@ pub(super) fn find_executables(root: &Path) -> Result<Vec<PathBuf>> {
     Ok(found)
 }
 
-pub(super) fn select_executable(
+fn select_executable(
     candidates: &[PathBuf],
     mode: &SelectionMode,
     selector: &mut dyn ExecutableSelector,
@@ -64,4 +64,18 @@ pub(super) fn select_executable(
             }
         },
     }
+}
+
+/// Find and select an executable, storing its path relative to the context root.
+pub fn run(
+    context: &mut super::MetadataContext,
+    mode: &SelectionMode,
+    selector: &mut dyn ExecutableSelector,
+) -> Result<()> {
+    let candidates = find_executables(context.root())?;
+    let selected = select_executable(&candidates, mode, selector)?;
+    context
+        .values
+        .insert("executable".into(), super::MetadataValue::Path(selected));
+    Ok(())
 }
