@@ -2,7 +2,8 @@ use std::io::{self, IsTerminal};
 use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result, ensure};
-use clap::{Parser, Subcommand, ValueEnum};
+use clap::{CommandFactory, Parser, Subcommand, ValueEnum, ValueHint};
+use clap_complete::{Shell, generate};
 use dialoguer::{MultiSelect, Select};
 use rustybottles::config::ExtractUntil;
 use rustybottles::{
@@ -11,17 +12,25 @@ use rustybottles::{
 };
 
 #[derive(Parser)]
-#[command(version, about = "Extract applications into an installation directory")]
+#[command(
+    version,
+    about = "Extract applications into an installation directory",
+    arg_required_else_help = true
+)]
 struct Cli {
+    /// Generate shell completions and write them to stdout.
+    #[arg(long, value_enum, value_name = "SHELL")]
+    generate_completion: Option<Shell>,
+
     #[command(subcommand)]
-    command: Command,
+    command: Option<Command>,
 }
 
 #[derive(Subcommand)]
 enum Command {
     Install {
         /// Archives, directories, files, or quoted glob patterns to install.
-        #[arg(required = true, num_args = 1..)]
+        #[arg(required = true, num_args = 1.., value_hint = ValueHint::AnyPath)]
         archives: Vec<PathBuf>,
 
         /// Configuration file (defaults to rustybottles.toml in the current directory or home).
@@ -176,7 +185,22 @@ impl From<CliExtractionBackend> for ExtractionBackend {
 }
 
 pub(super) fn run() -> Result<()> {
-    match Cli::parse().command {
+    let cli = Cli::parse();
+    if let Some(shell) = cli.generate_completion {
+        ensure!(
+            cli.command.is_none(),
+            "--generate-completion cannot be used with a command"
+        );
+        generate(
+            shell,
+            &mut Cli::command(),
+            "rustybottles",
+            &mut io::stdout(),
+        );
+        return Ok(());
+    }
+
+    match cli.command.context("a command is required")? {
         Command::Install {
             archives,
             install_path,

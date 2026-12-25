@@ -17,6 +17,18 @@ Each source is installed separately. Processing stops on the first failure; earl
 
 Use `--list-executables` to see relative paths, repeat `--exe PATH` to select specific executables, or `--deep-copy` to keep the full extracted tree. When multiple executables are found, select one or more with space and confirm with Enter. Each selection is installed separately; multiple selections use their executable names as destination folder names, adding a numeric suffix when names repeat. If a later installation fails, earlier installations remain and the source is preserved. `rustybottles install --help` lists the extraction and selection options.
 
+## Installation and shell completions
+
+Build and install the release binary with `just install`. It installs to `~/.local/bin` by default; set `INSTALL_DIR` to choose another directory. Use `just uninstall` to remove it.
+
+Run `just install-completions` to install completions for your current shell, or set `COMPLETION_SHELL` to `bash`, `fish`, or `zsh`. For zsh, add the completion directory (by default `~/.zfunc`) to `fpath`. You can also generate a completion script directly:
+
+```sh
+rustybottles --generate-completion bash
+```
+
+The install recipes prompt before replacing an existing file. Build with Cargo's `builtin-unpacking` feature if you want embedded archive support; the default release uses local utilities.
+
 ## Bottles
 
 Configure `[bottles]` and optional engine overrides as shown in `rustybottles.example.toml`, then pass `--config FILE` or place the configuration in the current directory or home. A configured Bottles integration selects the bottle after extraction and creates the requested shortcut and library entries. An explicit `--install-path` takes precedence over the configured bottle installation directory.
