@@ -11,11 +11,16 @@ pub(super) fn extract(
     context: &mut metadata::MetadataContext,
     source: Source,
     backend: crate::ExtractionBackend,
+    recursive: bool,
 ) -> Result<()> {
     let root = context.root();
 
     extract_source(&source, root, backend)?;
-    archive::extract_nested(root, backend)
+    if recursive {
+        archive::extract_nested(root, backend)?;
+    }
+
+    Ok(())
 }
 
 fn extract_source(source: &Source, root: &Path, backend: crate::ExtractionBackend) -> Result<()> {

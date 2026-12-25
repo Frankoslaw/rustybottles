@@ -38,23 +38,32 @@ pub(super) fn install_game(
         );
     }
 
+    context.executable_pattern = request.executable_pattern.clone();
+    context.engine_rules = request.engine_rules.clone();
+    context.stages.engine = context.engine_rules.is_some();
+
     if request.shallow {
         context.selection = Some(request.selection.clone());
     }
 
     let prepared = prepare::prepare(&mut context, &request.archive, &extraction_target)?;
-    extract::extract(&mut context, prepared, request.backend)
-        .with_context(|| {
-            if staging.is_some() {
-                "temporary extraction failed".to_owned()
-            } else {
-                format!(
-                    "partial installation preserved at {}",
-                    context.root().display()
-                )
-            }
-        })
-        .map_err(InstallError::Extraction)?;
+    extract::extract(
+        &mut context,
+        prepared,
+        request.backend,
+        request.extract_recursive,
+    )
+    .with_context(|| {
+        if staging.is_some() {
+            "temporary extraction failed".to_owned()
+        } else {
+            format!(
+                "partial installation preserved at {}",
+                context.root().display()
+            )
+        }
+    })
+    .map_err(InstallError::Extraction)?;
     let executable = post::post_install(&mut context, request, selector)?;
 
     if let Some(staging) = staging {
@@ -74,6 +83,8 @@ pub(super) fn install_game(
 pub(super) fn list_executables(
     source: &Path,
     backend: crate::ExtractionBackend,
+    recursive: bool,
+    pattern: &str,
 ) -> Result<Vec<PathBuf>, InstallError> {
     let staging = tempfile::tempdir()
         .context("cannot create temporary staging directory")
@@ -82,11 +93,11 @@ pub(super) fn list_executables(
     let target = staging.path().join("extracted");
     let mut context = metadata::MetadataContext::new(target.clone());
     let prepared = prepare::prepare(&mut context, source, &target)?;
-    extract::extract(&mut context, prepared, backend)
+    extract::extract(&mut context, prepared, backend, recursive)
         .context("temporary extraction failed")
         .map_err(InstallError::Extraction)?;
-    let candidates =
-        metadata::executable::find_executables(context.root()).map_err(InstallError::Selection)?;
+    let candidates = metadata::executable::find_matching_executables(context.root(), pattern)
+        .map_err(InstallError::Selection)?;
 
     staging
         .close()

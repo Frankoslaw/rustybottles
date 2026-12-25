@@ -6,7 +6,7 @@ use clap::{Parser, Subcommand, ValueEnum};
 use dialoguer::Select;
 use rustybottles::{
     ExecutableSelector, ExtractionBackend, InstallRequest, SelectionMode, install_game,
-    list_executables,
+    list_executables_with_settings,
 };
 
 #[derive(Debug, Parser)]
@@ -21,6 +21,10 @@ enum Command {
     Install {
         /// Archive, directory, or individual file to install.
         archive: PathBuf,
+
+        /// Configuration file (defaults to rustybottles.toml in the current directory or home).
+        #[arg(short, long)]
+        config: Option<PathBuf>,
 
         /// Existing parent directory in which the game folder will be created.
         #[arg(long, required_unless_present = "list_executables")]
@@ -70,12 +74,25 @@ pub(super) fn run() -> Result<()> {
             archive,
             target,
             backend,
+            config,
             deep_copy,
             exe,
             list_executables: list,
         } => {
+            let config = load_config(config)?;
+
             if list {
-                for path in list_executables(&archive, backend.into())? {
+                let recursive = config
+                    .as_ref()
+                    .and_then(|cfg| cfg.extract.as_ref())
+                    .is_none_or(|cfg| cfg.extract_recursive);
+                let pattern = config
+                    .as_ref()
+                    .and_then(|cfg| cfg.executable.as_ref())
+                    .map_or("*.exe", |cfg| cfg.search_pattern.as_str());
+                for path in
+                    list_executables_with_settings(&archive, backend.into(), recursive, pattern)?
+                {
                     println!("{}", path.display());
                 }
                 return Ok(());
@@ -84,13 +101,35 @@ pub(super) fn run() -> Result<()> {
             let parent = target.context("--target is required for installation")?;
             let target = parent.join(source_directory_name(&archive)?);
 
-            let request = InstallRequest {
-                archive,
-                target,
-                backend: backend.into(),
-                shallow: !deep_copy,
-                selection: exe.map_or(SelectionMode::Ask, SelectionMode::Exact),
-            };
+            let mut request = InstallRequest::new(archive, target);
+            request.backend = backend.into();
+            request.shallow = !deep_copy;
+            request.selection = exe.map_or(SelectionMode::Ask, SelectionMode::Exact);
+
+            if let Some(config) = &config {
+                if let Some(settings) = &config.executable {
+                    request.executable_pattern = settings.search_pattern.clone();
+                }
+                if let Some(settings) = &config.extract {
+                    request.extract_recursive = settings.extract_recursive;
+                }
+                if let Some(overrides) = &config.overrides {
+                    request.engine_rules = Some(
+                        overrides
+                            .iter()
+                            .map(|(name, rule)| {
+                                (
+                                    name.clone(),
+                                    rustybottles::metadata::engine::EngineRule {
+                                        search_files: rule.search_files.clone(),
+                                        search_recursive: rule.search_recursive,
+                                    },
+                                )
+                            })
+                            .collect(),
+                    );
+                }
+            }
 
             let result = install_game(&request, &mut TerminalSelector)?;
             println!("Installed to {}", result.root.display());
@@ -101,6 +140,36 @@ pub(super) fn run() -> Result<()> {
     }
 
     Ok(())
+}
+
+fn load_config(explicit: Option<PathBuf>) -> Result<Option<rustybottles::config::Config>> {
+    let path = explicit.or_else(|| {
+        let current = std::env::current_dir().ok();
+        let home = std::env::var_os("HOME").map(PathBuf::from);
+        current
+            .into_iter()
+            .chain(home)
+            .flat_map(|dir| {
+                ["rustybottles.toml", ".rustybottles.toml"].map(move |name| dir.join(name))
+            })
+            .find(|path| path.is_file())
+    });
+
+    let Some(path) = path else {
+        return Ok(None);
+    };
+    let config = rustybottles::config::Config::load(&path)?;
+    if let Some(settings) = &config.extract {
+        ensure!(
+            settings.password.is_none(),
+            "extract.password is not supported by this installer"
+        );
+    }
+    eprintln!(
+        "Loaded config {}; legacy workdir, deletion, automatic selection, extraction branching, force, and Bottles settings are not applied",
+        path.display()
+    );
+    Ok(Some(config))
 }
 
 fn source_directory_name(archive: &Path) -> Result<PathBuf> {

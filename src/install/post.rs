@@ -12,11 +12,11 @@ pub(super) fn post_install(
     request: &InstallRequest,
     selector: &mut dyn ExecutableSelector,
 ) -> Result<Option<PathBuf>, InstallError> {
+    metadata::run(metadata, selector).map_err(InstallError::Selection)?;
+
     if !request.shallow {
         return Ok(None);
     }
-
-    metadata::run(metadata, selector).map_err(InstallError::Selection)?;
     let source = match metadata.values.get("executable") {
         Some(metadata::MetadataValue::Path(path)) => Some(metadata.root().join(path)),
         Some(_) => {

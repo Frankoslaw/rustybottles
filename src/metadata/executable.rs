@@ -6,6 +6,11 @@ use anyhow::{Context, Result, bail, ensure};
 use crate::{ExecutableSelector, SelectionMode};
 
 pub fn find_executables(root: &Path) -> Result<Vec<PathBuf>> {
+    find_matching_executables(root, "*.exe")
+}
+
+pub fn find_matching_executables(root: &Path, pattern: &str) -> Result<Vec<PathBuf>> {
+    let pattern = glob::Pattern::new(pattern).context("invalid executable search pattern")?;
     let mut pending = vec![PathBuf::new()];
     let mut found = Vec::new();
 
@@ -22,8 +27,17 @@ pub fn find_executables(root: &Path) -> Result<Vec<PathBuf>> {
                 pending.push(path);
             } else if kind.is_file()
                 && path
-                    .extension()
-                    .is_some_and(|ext| ext.eq_ignore_ascii_case("exe"))
+                    .file_name()
+                    .and_then(|name| name.to_str())
+                    .is_some_and(|name| {
+                        pattern.matches_with(
+                            name,
+                            glob::MatchOptions {
+                                case_sensitive: false,
+                                ..Default::default()
+                            },
+                        )
+                    })
             {
                 found.push(path);
             }
@@ -72,7 +86,7 @@ pub fn run(
     mode: &SelectionMode,
     selector: &mut dyn ExecutableSelector,
 ) -> Result<()> {
-    let candidates = find_executables(context.root())?;
+    let candidates = find_matching_executables(context.root(), &context.executable_pattern)?;
     if candidates.is_empty() && matches!(mode, SelectionMode::Ask) {
         return Ok(());
     }

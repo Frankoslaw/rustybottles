@@ -22,6 +22,8 @@ pub struct MetadataContext {
     pub values: HashMap<String, MetadataValue>,
     pub selection: Option<crate::SelectionMode>,
     pub stages: MetadataStages,
+    pub executable_pattern: String,
+    pub engine_rules: Option<std::collections::BTreeMap<String, engine::EngineRule>>,
 }
 
 impl MetadataContext {
@@ -31,6 +33,8 @@ impl MetadataContext {
             values: HashMap::new(),
             selection: None,
             stages: MetadataStages::default(),
+            executable_pattern: "*.exe".into(),
+            engine_rules: None,
         }
     }
 
@@ -61,7 +65,11 @@ pub fn run(
     }
 
     if context.stages.engine {
-        engine::run(context)?;
+        if let Some(rules) = context.engine_rules.clone() {
+            engine::run_with_rules(context, &rules)?;
+        } else {
+            engine::run(context)?;
+        }
     }
 
     if context.stages.hashes {

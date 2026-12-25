@@ -1,4 +1,5 @@
 mod archive;
+pub mod config;
 mod install;
 pub mod metadata;
 
@@ -14,6 +15,9 @@ pub struct InstallRequest {
     pub backend: ExtractionBackend,
     pub shallow: bool,
     pub selection: SelectionMode,
+    pub executable_pattern: String,
+    pub extract_recursive: bool,
+    pub engine_rules: Option<std::collections::BTreeMap<String, metadata::engine::EngineRule>>,
 }
 
 impl InstallRequest {
@@ -24,6 +28,9 @@ impl InstallRequest {
             backend: ExtractionBackend::default(),
             shallow: true,
             selection: SelectionMode::Ask,
+            executable_pattern: "*.exe".into(),
+            extract_recursive: true,
+            engine_rules: None,
         }
     }
 }
@@ -58,5 +65,15 @@ pub fn list_executables(
     archive: &Path,
     backend: ExtractionBackend,
 ) -> Result<Vec<PathBuf>, InstallError> {
-    install::list_executables(archive, backend)
+    install::list_executables(archive, backend, true, "*.exe")
+}
+
+/// List executables using the supplied extraction and discovery settings.
+pub fn list_executables_with_settings(
+    source: &Path,
+    backend: ExtractionBackend,
+    recursive: bool,
+    pattern: &str,
+) -> Result<Vec<PathBuf>, InstallError> {
+    install::list_executables(source, backend, recursive, pattern)
 }
