@@ -32,7 +32,9 @@ fn install_full(request: &InstallRequest) -> Result<InstallResult, InstallError>
         )));
     }
 
-    let format = archive::detect_format(&source).map_err(InstallError::Preparation)?;
+    let format = archive::detect_format(&source)
+        .and_then(|format| format.context("unsupported archive format"))
+        .map_err(InstallError::Preparation)?;
 
     fs::create_dir(&request.target)
         .with_context(|| {
@@ -51,6 +53,15 @@ fn install_full(request: &InstallRequest) -> Result<InstallResult, InstallError>
         .with_context(|| {
             format!(
                 "extraction failed; partial installation preserved at {}",
+                root.display()
+            )
+        })
+        .map_err(InstallError::Extraction)?;
+
+    archive::extract_nested(&root, request.backend)
+        .with_context(|| {
+            format!(
+                "nested extraction failed; partial installation preserved at {}",
                 root.display()
             )
         })

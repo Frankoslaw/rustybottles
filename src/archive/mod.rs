@@ -3,9 +3,9 @@ mod unpack;
 #[cfg(feature = "builtin-unpacking")]
 mod unpack_builtin;
 
-use std::fs::File;
+use std::fs::{self, File};
 use std::io::Read;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result, bail};
 
@@ -26,18 +26,75 @@ pub(crate) enum ArchiveFormat {
     TarGzip,
 }
 
-pub(crate) fn detect_format(source: &Path) -> Result<ArchiveFormat> {
+pub(crate) fn detect_format(source: &Path) -> Result<Option<ArchiveFormat>> {
     let mut file =
-        File::open(source).with_context(|| format!("cannot open archive {}", source.display()))?;
+        File::open(source).with_context(|| format!("cannot open file {}", source.display()))?;
     let mut header = [0; 3];
+    let mut read = 0;
 
-    file.read_exact(&mut header)
-        .with_context(|| format!("cannot read compression header from {}", source.display()))?;
-
-    match header {
-        [0x1f, 0x8b, 0x08] => Ok(ArchiveFormat::TarGzip),
-        _ => bail!("unsupported compression header in {}", source.display()),
+    while read < header.len() {
+        let count = file
+            .read(&mut header[read..])
+            .with_context(|| format!("cannot read header from {}", source.display()))?;
+        if count == 0 {
+            return Ok(None);
+        }
+        read += count;
     }
+
+    Ok(match header {
+        [0x1f, 0x8b, 0x08] => Some(ArchiveFormat::TarGzip),
+        _ => None,
+    })
+}
+
+/// Extract nested archives into sibling directories and remove each archive after success.
+pub(crate) fn extract_nested(root: &Path, backend: ExtractionBackend) -> Result<()> {
+    const MAX_ARCHIVE_DEPTH: usize = 32;
+    let mut pending = vec![(PathBuf::from(root), 0)];
+
+    while let Some((directory, depth)) = pending.pop() {
+        let entries = fs::read_dir(&directory)
+            .with_context(|| format!("cannot read {}", directory.display()))?;
+
+        for entry in entries {
+            let entry = entry?;
+            let path = entry.path();
+            let kind = entry.file_type()?;
+
+            if kind.is_dir() {
+                pending.push((path, depth));
+            } else if kind.is_file() {
+                let Some(format) = detect_format(&path)? else {
+                    continue;
+                };
+
+                if depth >= MAX_ARCHIVE_DEPTH {
+                    bail!(
+                        "nested archive depth exceeds {MAX_ARCHIVE_DEPTH}: {}",
+                        path.display()
+                    );
+                }
+
+                let mut name = entry.file_name();
+                name.push(".extracted");
+                let target = directory.join(name);
+                fs::create_dir(&target).with_context(|| {
+                    format!("cannot create nested archive target {}", target.display())
+                })?;
+
+                extract(&path, &target, backend, format)
+                    .with_context(|| format!("cannot extract nested archive {}", path.display()))?;
+                fs::remove_file(&path).with_context(|| {
+                    format!("cannot remove extracted archive {}", path.display())
+                })?;
+
+                pending.push((target, depth + 1));
+            }
+        }
+    }
+
+    Ok(())
 }
 
 pub(crate) fn extract(
