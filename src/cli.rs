@@ -28,8 +28,45 @@ enum Command {
         config: Option<PathBuf>,
 
         /// Existing parent directory in which the game folder will be created.
-        #[arg(long, required_unless_present = "list_executables")]
+        #[arg(long)]
         install_path: Option<PathBuf>,
+
+        /// Disable Bottles integration from configuration.
+        #[arg(long, conflicts_with_all = ["bottle", "bottles_root", "bottles_install_path", "shortcut_entry", "no_shortcut_entry", "library_entry", "no_library_entry", "rpgmaker_quirks", "no_rpgmaker_quirks"])]
+        no_bottles: bool,
+
+        /// Select the bottle (takes precedence over metadata overrides).
+        #[arg(long)]
+        bottle: Option<String>,
+
+        /// Directory containing the Bottles bottles.
+        #[arg(long)]
+        bottles_root: Option<PathBuf>,
+
+        /// Game installation parent relative to the selected bottle.
+        #[arg(long)]
+        bottles_install_path: Option<PathBuf>,
+
+        /// Enable or disable a Bottles shortcut entry.
+        #[arg(long, conflicts_with = "no_shortcut_entry")]
+        shortcut_entry: bool,
+        /// Disable the Bottles shortcut entry.
+        #[arg(long)]
+        no_shortcut_entry: bool,
+
+        /// Enable or disable a Bottles library entry.
+        #[arg(long, conflicts_with = "no_library_entry")]
+        library_entry: bool,
+        /// Disable the Bottles library entry.
+        #[arg(long)]
+        no_library_entry: bool,
+
+        /// Enable or disable RPG Maker compatibility handling.
+        #[arg(long, conflicts_with = "no_rpgmaker_quirks")]
+        rpgmaker_quirks: bool,
+        /// Disable RPG Maker compatibility handling.
+        #[arg(long)]
+        no_rpgmaker_quirks: bool,
 
         /// Delete the original source after successful installation.
         #[arg(long)]
@@ -140,6 +177,16 @@ pub(super) fn run() -> Result<()> {
             install_path,
             backend,
             config,
+            no_bottles,
+            bottle,
+            bottles_root,
+            bottles_install_path,
+            shortcut_entry,
+            no_shortcut_entry,
+            library_entry,
+            no_library_entry,
+            rpgmaker_quirks,
+            no_rpgmaker_quirks,
             cleanup_source,
             keep_source,
             force,
@@ -215,8 +262,77 @@ pub(super) fn run() -> Result<()> {
                 return Ok(());
             }
 
-            let parent = install_path.context("--install-path is required for installation")?;
-            let install_path = parent.join(source_directory_name(&archive)?);
+            let configured_bottles = config.as_ref().and_then(|cfg| cfg.bottles.clone());
+            let bottles_enabled = !no_bottles
+                && (configured_bottles.is_some()
+                    || bottle.is_some()
+                    || bottles_root.is_some()
+                    || bottles_install_path.is_some()
+                    || shortcut_entry
+                    || no_shortcut_entry
+                    || library_entry
+                    || no_library_entry
+                    || rpgmaker_quirks
+                    || no_rpgmaker_quirks);
+            let bottles = if bottles_enabled {
+                Some(match configured_bottles {
+                    Some(settings) => settings,
+                    None => rustybottles::config::BottlesSettings {
+                        root: bottles_root.clone().context(
+                            "--bottles-root is required without configured Bottles settings",
+                        )?,
+                        bottle: bottle
+                            .clone()
+                            .context("--bottle is required without configured Bottles settings")?,
+                        install_path: None,
+                        shortcut_entry: true,
+                        library_entry: false,
+                        force: false,
+                        rpgmaker_quirks: false,
+                    },
+                })
+            } else {
+                None
+            };
+            let bottles_cli = if bottles_enabled {
+                Some(rustybottles::config::BottlesSettingsOverride {
+                    root: bottles_root,
+                    bottle,
+                    install_path: bottles_install_path,
+                    shortcut_entry: if shortcut_entry {
+                        Some(true)
+                    } else if no_shortcut_entry {
+                        Some(false)
+                    } else {
+                        None
+                    },
+                    library_entry: if library_entry {
+                        Some(true)
+                    } else if no_library_entry {
+                        Some(false)
+                    } else {
+                        None
+                    },
+                    rpgmaker_quirks: if rpgmaker_quirks {
+                        Some(true)
+                    } else if no_rpgmaker_quirks {
+                        Some(false)
+                    } else {
+                        None
+                    },
+                    force: None,
+                })
+            } else {
+                None
+            };
+
+            let folder_name = source_directory_name(&archive)?;
+            let explicit_install_path = install_path.is_some();
+            let install_path = match install_path {
+                Some(parent) => parent.join(&folder_name),
+                None if bottles.is_some() => folder_name,
+                None => anyhow::bail!("--install-path is required unless Bottles is configured"),
+            };
             let mut request = InstallRequest::new(archive, install_path);
             request.backend = backend.into();
             request.shallow = !deep_copy;
@@ -237,7 +353,19 @@ pub(super) fn run() -> Result<()> {
             request.force =
                 !no_force && (force || config.as_ref().is_some_and(|cfg| cfg.extract.force));
 
+            request.bottles = bottles;
+            request.bottles_cli = bottles_cli;
+            request.bottles_use_install_path = explicit_install_path;
+            request.bottles_force = if force {
+                Some(true)
+            } else if no_force {
+                Some(false)
+            } else {
+                None
+            };
+
             if let Some(config) = &config {
+                request.overrides = config.overrides.clone();
                 request.engine_rules = Some(
                     config
                         .overrides
