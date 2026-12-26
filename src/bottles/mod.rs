@@ -6,6 +6,7 @@ use std::path::{Component, Path, PathBuf};
 use std::process::Command;
 
 use anyhow::{Context, Result, bail, ensure};
+use chrono::Local;
 use serde_yaml::{Mapping, Value};
 use uuid::Uuid;
 
@@ -186,7 +187,7 @@ pub fn register(
             ),
         ]);
         map.insert(Value::from(id), Value::Mapping(entry));
-        updates.push((path, document));
+        updates.push((path, serialize_bottle(&mut document)?));
     }
 
     if settings.library_entry {
@@ -247,7 +248,7 @@ pub fn register(
             (Value::from("thumbnail"), Value::Null),
         ]);
         map.insert(Value::from(key), Value::Mapping(entry));
-        updates.push((path, document));
+        updates.push((path, serde_yaml::to_string(&document)?));
         if let Some(MetadataValue::IconSource(source)) = metadata.values.get("icon_source")
             && let Err(error) = create_icon(source, metadata.root(), &icon)
         {
@@ -255,8 +256,8 @@ pub fn register(
         }
     }
 
-    for (path, document) in updates {
-        save(&path, &document).with_context(|| {
+    for (path, yaml) in updates {
+        save(&path, &yaml).with_context(|| {
             format!(
                 "Bottles registration may be partial; failed to update {}",
                 path.display()
@@ -272,13 +273,54 @@ fn load(path: &Path) -> Result<Value> {
     serde_yaml::from_str(&content).with_context(|| format!("cannot parse {}", path.display()))
 }
 
-fn save(path: &Path, document: &Value) -> Result<()> {
+fn save(path: &Path, yaml: &str) -> Result<()> {
     let parent = path.parent().context("metadata path has no parent")?;
     let mut temporary = tempfile::NamedTempFile::new_in(parent)?;
-    let yaml = serde_yaml::to_string(document)?;
     temporary.write_all(yaml.as_bytes())?;
     temporary.persist(path).map_err(|error| error.error)?;
     Ok(())
+}
+
+fn serialize_bottle(document: &mut Value) -> Result<String> {
+    let map = document
+        .as_mapping_mut()
+        .context("bottle.yml must contain a mapping")?;
+    if let Some(creation) = map.get("Creation_Date") {
+        let value = creation
+            .as_str()
+            .context("Creation_Date must be a string")?;
+        ensure!(
+            !value.chars().any(char::is_control),
+            "Creation_Date contains control characters"
+        );
+    }
+    map.insert(
+        Value::from("Update_Date"),
+        Value::from(Local::now().format("%Y-%m-%d %H:%M:%S%.6f").to_string()),
+    );
+
+    let yaml = serde_yaml::to_string(&document)?;
+    let map = document
+        .as_mapping()
+        .context("bottle.yml must contain a mapping")?;
+    let mut result = String::new();
+    for line in yaml.lines() {
+        let date = ["Creation_Date", "Update_Date"].into_iter().find(|field| {
+            line.strip_prefix(field)
+                .is_some_and(|rest| rest.starts_with(':'))
+        });
+        if let Some(field) = date {
+            let value = map
+                .get(field)
+                .and_then(Value::as_str)
+                .context("invalid bottle date")?;
+            result.push_str(&format!("{field}: '{}'\n", value.replace('\'', "''")));
+        } else {
+            result.push_str(line);
+            result.push('\n');
+        }
+    }
+    Ok(result)
 }
 
 fn create_icon(source: &IconSource, root: &Path, destination: &Path) -> Result<()> {

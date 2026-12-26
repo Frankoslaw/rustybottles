@@ -308,3 +308,37 @@ fn bottles_flags_work_without_bottles_configuration() {
             .is_file()
     );
 }
+
+#[test]
+fn bottle_dates_are_saved_as_quoted_strings() {
+    let temp = tempfile::tempdir().unwrap();
+    let (source, config) = fixture(temp.path());
+    let path = temp.path().join("bottles/unity/bottle.yml");
+    fs::write(&path, "Name: keep\nCreation_Date: 2026-10-26 21:29:09.720600\nUpdate_Date: 2026-12-25 15:25:28.661972\nExternal_Programs: {}\nCustom_Field: preserved\n").unwrap();
+
+    let output = Command::new(env!("CARGO_BIN_EXE_rustybottles"))
+        .args(["install", "--bottle-auto"])
+        .arg(&source)
+        .arg("--config")
+        .arg(&config)
+        .arg("--deep-copy")
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let saved = fs::read_to_string(path).unwrap();
+    assert!(saved.contains("Creation_Date: '2026-10-26 21:29:09.720600'"));
+    assert!(
+        saved
+            .lines()
+            .any(|line| line.starts_with("Update_Date: '") && line.ends_with('\''))
+    );
+    let document: serde_yaml::Value = serde_yaml::from_str(&saved).unwrap();
+    let updated = document["Update_Date"].as_str().unwrap();
+    chrono::NaiveDateTime::parse_from_str(updated, "%Y-%m-%d %H:%M:%S%.f").unwrap();
+    assert_eq!(document["Custom_Field"].as_str(), Some("preserved"));
+    assert_eq!(document["External_Programs"].as_mapping().unwrap().len(), 1);
+}
